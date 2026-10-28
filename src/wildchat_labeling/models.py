@@ -85,6 +85,8 @@ class Utterance(BaseModel):
     content: str
     language: str | None = None
     token_count: int | None = None
+    # True when the source row had no token_counter and the count was estimated from length.
+    token_count_estimated: bool = False
     turn_identifier: int | None = None
     toxic: bool | None = None
 

@@ -133,3 +133,16 @@ def test_manifests_are_immutable(fixture_source, revision, sampling_cfg, tmp_pat
     write_manifests(tmp_path, sampling_cfg, reservoirs)
     with pytest.raises(FileExistsError):
         write_manifests(tmp_path, sampling_cfg, reservoirs)
+
+
+def test_missing_token_counter_is_estimated_and_flagged(fixture_source, revision):
+    from wildchat_labeling.ingest.scan import estimate_tokens
+    from wildchat_labeling.models import Role
+
+    assert estimate_tokens("") == 0 and estimate_tokens("x" * 35) == 10  # 3.5 chars per token
+    views = list(iter_views(fixture_source, revision))
+    users = [u for v in views for u in v.utterances if u.role == Role.user]
+    assert users and all(u.token_count_estimated for u in users)
+    assert all((u.token_count or 0) >= len(u.content) // 4 for u in users)
+    bots = [u for v in views for u in v.utterances if u.role == Role.assistant]
+    assert bots and not any(u.token_count_estimated for u in bots)

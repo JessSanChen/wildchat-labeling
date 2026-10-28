@@ -140,7 +140,12 @@ def _conversation(rng: random.Random, i: int, t0: datetime) -> dict:
                     "role": role,
                     "temperature": 1.0,
                     "timestamp": t0 + timedelta(seconds=tid % 1000),
-                    "token_counter": max(1, len(text.split()) * 4 // 3) if text else 0,
+                    # Like the pinned source: roughly half the utterances have no token_counter.
+                    "token_counter": (
+                        None
+                        if role == "user"
+                        else (max(1, len(text.split()) * 4 // 3) if text else 0)
+                    ),
                     "top_p": 1.0,
                     "turn_identifier": tid,
                     "system_fingerprint": None,

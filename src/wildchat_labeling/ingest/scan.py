@@ -43,6 +43,17 @@ def iter_raw_rows(shard: Path, batch_size: int = 256) -> Iterator[tuple[int, dic
             row += 1
 
 
+# In the pinned revision, token_counter is null on about half of all utterances. Measured on rows
+# that do carry it, content length / token_counter has median 3.85 chars per token; 3.5 is used so
+# the estimate errs long, which makes the overlength pre-check conservative.
+CHARS_PER_TOKEN_ESTIMATE = 3.5
+
+
+def estimate_tokens(content: str) -> int:
+    """ceil(len / CHARS_PER_TOKEN_ESTIMATE), integer arithmetic (3.5 = 7/2)."""
+    return (len(content) * 2 + 6) // 7
+
+
 def build_view(
     revision: str, shard_name: str, row: int, rec: dict[str, Any], min_chars: int
 ) -> ConversationView:
@@ -50,13 +61,19 @@ def build_view(
     utterances: list[Utterance] = []
     for i, u in enumerate(rec.get("conversation") or []):
         role = Role.user if (u.get("role") == "user") else Role.assistant
+        content = u.get("content") or ""
+        tc = u.get("token_counter")
+        estimated = tc is None
+        if estimated:
+            tc = estimate_tokens(content)
         utterances.append(
             Utterance(
                 index=i,
                 role=role,
-                content=u.get("content") or "",
+                content=content,
                 language=u.get("language"),
-                token_count=u.get("token_counter"),
+                token_count=tc,
+                token_count_estimated=estimated,
                 turn_identifier=u.get("turn_identifier"),
                 toxic=u.get("toxic"),
             )

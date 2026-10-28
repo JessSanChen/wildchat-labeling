@@ -45,6 +45,11 @@
       "default": null,
       "title": "Token Count"
     },
+    "token_count_estimated": {
+      "default": false,
+      "title": "Token Count Estimated",
+      "type": "boolean"
+    },
     "turn_identifier": {
       "anyOf": [
         {
