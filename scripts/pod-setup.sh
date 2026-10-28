@@ -43,7 +43,7 @@ if [[ ! -f /workspace/wildchat.env ]]; then
   cat > /workspace/wildchat.env <<ENV
 export WC_DATA_ROOT=$DATA_ROOT
 export WC_SOURCE_REVISION=$REV
-export WC_VLLM_URL=http://127.0.0.1:8000/v1
+export WC_VLLM_URL=http://127.0.0.1:8000
 export HF_HOME=/workspace/hf-cache
 export WC_FAMILY_SALT=$(openssl rand -hex 16)   # generated once; never committed
 ENV

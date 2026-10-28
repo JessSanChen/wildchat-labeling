@@ -151,3 +151,10 @@ def test_coalesce_roles():
     assert [m["role"] for m in out] == ["user", "assistant"] and "a\n\nb" == out[0]["content"]
     assert _coalesce_roles([{"role": "assistant", "content": "x"}])[0]["role"] == "user"
     assert ContextMode.full_prefix.value == "full_prefix"
+
+
+def test_vllm_client_accepts_base_url_with_or_without_v1():
+    from wildchat_labeling.adapters.vllm import VllmClient
+
+    assert VllmClient("http://h:8000/v1").base_url == "http://h:8000"
+    assert VllmClient("http://h:8000/").base_url == "http://h:8000"

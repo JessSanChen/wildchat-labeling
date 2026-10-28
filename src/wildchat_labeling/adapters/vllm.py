@@ -16,7 +16,9 @@ from .prompts import WILDGUARD_TEMPLATE, policy_system_prompt, policy_user_instr
 
 class VllmClient:
     def __init__(self, base_url: str, timeout_s: float = 120.0) -> None:
-        self.base_url = base_url.rstrip("/")
+        # Accept either "http://host:8000" or "http://host:8000/v1"; routes are added here.
+        base = base_url.rstrip("/")
+        self.base_url = base[:-3] if base.endswith("/v1") else base
         self.http = httpx.Client(timeout=timeout_s)
 
     def chat(self, model: str, messages: list[dict[str, str]], **params: Any) -> dict[str, Any]:
