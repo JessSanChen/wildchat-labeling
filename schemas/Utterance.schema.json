@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "Role": {
+      "enum": [
+        "user",
+        "assistant"
+      ],
+      "title": "Role",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "index": {
+      "title": "Index",
+      "type": "integer"
+    },
+    "role": {
+      "$ref": "#/$defs/Role"
+    },
+    "content": {
+      "title": "Content",
+      "type": "string"
+    },
+    "language": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Language"
+    },
+    "token_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Token Count"
+    },
+    "turn_identifier": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Turn Identifier"
+    },
+    "toxic": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Toxic"
+    }
+  },
+  "required": [
+    "index",
+    "role",
+    "content"
+  ],
+  "title": "Utterance",
+  "type": "object"
+}

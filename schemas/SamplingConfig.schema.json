@@ -1,0 +1,62 @@
+{
+  "$defs": {
+    "Split": {
+      "enum": [
+        "smoke",
+        "survey",
+        "confirmation",
+        "unused"
+      ],
+      "title": "Split",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "sample_version": {
+      "title": "Sample Version",
+      "type": "string"
+    },
+    "seed": {
+      "title": "Seed",
+      "type": "integer"
+    },
+    "family_salt": {
+      "title": "Family Salt",
+      "type": "string"
+    },
+    "min_first_turn_chars": {
+      "default": 32,
+      "title": "Min First Turn Chars",
+      "type": "integer"
+    },
+    "split_proportions": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Split"
+      },
+      "title": "Split Proportions",
+      "type": "object"
+    },
+    "counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/Split"
+      },
+      "title": "Counts",
+      "type": "object"
+    }
+  },
+  "required": [
+    "sample_version",
+    "seed",
+    "family_salt",
+    "split_proportions",
+    "counts"
+  ],
+  "title": "SamplingConfig",
+  "type": "object"
+}

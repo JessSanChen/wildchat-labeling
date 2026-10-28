@@ -1,0 +1,12 @@
+.git
+.venv
+data/
+restricted/
+runs/
+manifests/
+reviews/
+fixtures/synthetic/data/
+*.parquet
+*.sqlite
+*.db
+.env*

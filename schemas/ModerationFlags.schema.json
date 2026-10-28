@@ -1,0 +1,31 @@
+{
+  "description": "Inherited OpenAI moderation for one utterance, with slash/underscore spellings coalesced.",
+  "properties": {
+    "flagged": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Flagged"
+    },
+    "categories": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "title": "Categories",
+      "type": "object"
+    },
+    "spelling": {
+      "default": "none",
+      "title": "Spelling",
+      "type": "string"
+    }
+  },
+  "title": "ModerationFlags",
+  "type": "object"
+}

@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "ContextMode": {
+      "enum": [
+        "full_prefix",
+        "local_pair",
+        "facet_summary",
+        "whole_conversation"
+      ],
+      "title": "ContextMode",
+      "type": "string"
+    },
+    "JobStatus": {
+      "enum": [
+        "pending",
+        "claimed",
+        "succeeded",
+        "failed_terminal",
+        "overlength",
+        "blocked"
+      ],
+      "title": "JobStatus",
+      "type": "string"
+    },
+    "Target": {
+      "enum": [
+        "request",
+        "response",
+        "pair",
+        "conversation"
+      ],
+      "title": "Target",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "backend": {
+      "title": "Backend",
+      "type": "string"
+    },
+    "spec": {
+      "title": "Spec",
+      "type": "string"
+    },
+    "locator_key": {
+      "title": "Locator Key",
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/Target"
+    },
+    "target_index": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Index"
+    },
+    "context": {
+      "$ref": "#/$defs/ContextMode"
+    },
+    "prefix_tokens": {
+      "title": "Prefix Tokens",
+      "type": "integer"
+    },
+    "status": {
+      "$ref": "#/$defs/JobStatus",
+      "default": "pending"
+    },
+    "attempts": {
+      "default": 0,
+      "title": "Attempts",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "job_id",
+    "run_id",
+    "backend",
+    "spec",
+    "locator_key",
+    "target",
+    "target_index",
+    "context",
+    "prefix_tokens"
+  ],
+  "title": "Job",
+  "type": "object"
+}

@@ -1,0 +1,36 @@
+{
+  "properties": {
+    "max_jobs": {
+      "default": 10000,
+      "title": "Max Jobs",
+      "type": "integer"
+    },
+    "max_attempts_per_job": {
+      "default": 4,
+      "title": "Max Attempts Per Job",
+      "type": "integer"
+    },
+    "max_input_tokens_total": {
+      "default": 100000000,
+      "title": "Max Input Tokens Total",
+      "type": "integer"
+    },
+    "max_output_tokens_total": {
+      "default": 10000000,
+      "title": "Max Output Tokens Total",
+      "type": "integer"
+    },
+    "parse_failure_rate_breaker": {
+      "default": 0.2,
+      "title": "Parse Failure Rate Breaker",
+      "type": "number"
+    },
+    "breaker_window": {
+      "default": 50,
+      "title": "Breaker Window",
+      "type": "integer"
+    }
+  },
+  "title": "RunCaps",
+  "type": "object"
+}

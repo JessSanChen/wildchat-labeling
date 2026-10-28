@@ -1,0 +1,24 @@
+{
+  "description": "Unique source location: pinned revision + shard file + row index within the shard.",
+  "properties": {
+    "revision": {
+      "title": "Revision",
+      "type": "string"
+    },
+    "shard": {
+      "title": "Shard",
+      "type": "string"
+    },
+    "row": {
+      "title": "Row",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "revision",
+    "shard",
+    "row"
+  ],
+  "title": "SourceLocator",
+  "type": "object"
+}

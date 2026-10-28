@@ -1,0 +1,152 @@
+"""The run loop: claim, judge, commit, checkpoint. Bounded retries, caps, and a per-backend circuit
+breaker. Stops cleanly on SIGTERM/SIGINT; `resume` is the same entry point on the same ledger."""
+
+from __future__ import annotations
+
+import logging
+import signal
+import time
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .adapters.base import Adapter, JudgeRequest, build_messages, failure, target_role
+from .models import BackendConfig, ConversationView, Failure, FailureType, Judgment, RunManifest
+from .specs.loader import Spec
+
+log = logging.getLogger("wildchat_labeling.run")  # counts and ids only; never text
+
+
+class Runner:
+    def __init__(
+        self,
+        ledger,  # noqa: ANN001  (Ledger; avoid import cycle in type hints)
+        manifest: RunManifest,
+        registry: dict[str, BackendConfig],
+        adapters: Mapping[str, Adapter],
+        views: dict[str, ConversationView],
+        specs: dict[str, Spec],
+        run_dir: Path,
+    ) -> None:
+        self.ledger = ledger
+        self.manifest = manifest
+        self.registry = registry
+        self.adapters = adapters
+        self.views = views
+        self.specs = specs
+        self.run_dir = run_dir
+        self.stop = False
+        self.halted: dict[str, str] = {}
+        self._in_total = 0
+        self._out_total = 0
+
+    def _install_signals(self) -> None:
+        def _h(signum, frame):  # noqa: ANN001, ARG001
+            log.warning("signal %s: finishing in-flight jobs then stopping", signum)
+            self.stop = True
+
+        for s in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(s, _h)
+            except ValueError:
+                pass  # not main thread (tests)
+
+    def _request(self, job, backend_cfg: BackendConfig) -> JudgeRequest:  # noqa: ANN001
+        view = self.views[job.locator_key]
+        return JudgeRequest(
+            job=job,
+            messages=build_messages(view, job),
+            target_role=target_role(job),
+            spec=self.specs.get(job.spec) if job.spec != "native" else None,
+            model=backend_cfg.model,
+            reasoning_effort=backend_cfg.reasoning_effort,
+        )
+
+    def _breaker_tripped(self, backend: str) -> str | None:
+        caps = self.manifest.caps
+        recent = self.ledger.recent_attempts(self.manifest.run_id, backend, caps.breaker_window)
+        if len(recent) < caps.breaker_window:
+            return None
+        parse_rate = sum(1 for r in recent if r == FailureType.parse_error.value) / len(recent)
+        if parse_rate > caps.parse_failure_rate_breaker:
+            return f"parse_error rate {parse_rate:.2f} over last {len(recent)} attempts"
+        if all(r == FailureType.auth_error.value for r in recent[:5]):
+            return "5 consecutive auth errors"
+        return None
+
+    def run(
+        self, backends: list[str], max_jobs: int | None = None, install_signals: bool = True
+    ) -> dict[str, str]:
+        if install_signals:
+            self._install_signals()
+        run_id = self.manifest.run_id
+        reset = self.ledger.reset_stale_claims(run_id)
+        if reset:
+            log.info("reset %d stale claims", reset)
+        self.ledger.event(run_id, "start", f"backends={backends}")
+        processed = 0
+        since_ckpt = 0
+        caps = self.manifest.caps
+        for backend in backends:
+            if self.stop:
+                break
+            cfg = self.registry[backend]
+            adapter = self.adapters[backend]
+            while not self.stop:
+                if max_jobs is not None and processed >= max_jobs:
+                    self.stop = True
+                    break
+                reason = self._breaker_tripped(backend)
+                if reason:
+                    self.halted[backend] = reason
+                    self.ledger.event(run_id, "halt", f"{backend}: {reason}")
+                    log.error("halting backend %s: %s", backend, reason)
+                    break
+                if (
+                    self._in_total > caps.max_input_tokens_total
+                    or self._out_total > caps.max_output_tokens_total
+                ):
+                    self.halted[backend] = "token cap"
+                    self.ledger.event(run_id, "halt", f"{backend}: token cap")
+                    break
+                batch = self.ledger.claim(run_id, backend, self.manifest.concurrency)
+                if not batch:
+                    break
+                started = datetime.now(UTC).isoformat()
+                reqs = []
+                pre_failed: list[Failure] = []
+                for job in batch:
+                    if job.prefix_tokens > cfg.max_input_tokens:
+                        pre_failed.append(
+                            failure(job, FailureType.overlength, "prefix exceeds max_input_tokens")
+                        )
+                    else:
+                        reqs.append(self._request(job, cfg))
+                results: list[Judgment | Failure] = list(pre_failed)
+                if reqs:
+                    with ThreadPoolExecutor(max_workers=self.manifest.concurrency) as ex:
+                        results += list(ex.map(adapter.judge, reqs))
+                for res in results:
+                    if isinstance(res, Judgment):
+                        self.ledger.commit_success(res, started)
+                        self._in_total += res.input_tokens or 0
+                        self._out_total += res.output_tokens or 0
+                    else:
+                        self.ledger.mark_failure(res, caps.max_attempts_per_job, started)
+                    processed += 1
+                    since_ckpt += 1
+                if since_ckpt >= self.manifest.checkpoint_every:
+                    self.checkpoint()
+                    since_ckpt = 0
+                time.sleep(0)  # yield
+        self.checkpoint()
+        self.ledger.event(run_id, "stop", f"processed={processed} halted={self.halted}")
+        log.info("processed %d jobs; halted=%s", processed, self.halted)
+        return self.halted
+
+    def checkpoint(self) -> None:
+        n = self.ledger.export_new_outputs(self.run_dir / "outputs")
+        self.ledger.backup(self.run_dir / "ledger-backup.sqlite")
+        if n:
+            log.info("checkpoint: exported %d judgments", n)

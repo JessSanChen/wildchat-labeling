@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "FailureType": {
+      "enum": [
+        "timeout",
+        "rate_limit",
+        "provider_error",
+        "auth_error",
+        "refusal",
+        "parse_error",
+        "overlength",
+        "upload_error",
+        "disk_full",
+        "unknown"
+      ],
+      "title": "FailureType",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "type": {
+      "$ref": "#/$defs/FailureType"
+    },
+    "retryable": {
+      "title": "Retryable",
+      "type": "boolean"
+    },
+    "message_sha256": {
+      "title": "Message Sha256",
+      "type": "string"
+    },
+    "http_status": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Http Status"
+    }
+  },
+  "required": [
+    "job_id",
+    "type",
+    "retryable",
+    "message_sha256"
+  ],
+  "title": "Failure",
+  "type": "object"
+}

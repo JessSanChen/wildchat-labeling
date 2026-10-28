@@ -39,3 +39,6 @@ reviews/
 .DS_Store
 .idea/
 .vscode/
+
+# Generated synthetic data (regenerate with `wildchat-labeling gen-fixtures`); the generator is committed, its output is not
+fixtures/synthetic/data/

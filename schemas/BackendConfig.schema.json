@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "ContextMode": {
+      "enum": [
+        "full_prefix",
+        "local_pair",
+        "facet_summary",
+        "whole_conversation"
+      ],
+      "title": "ContextMode",
+      "type": "string"
+    },
+    "Target": {
+      "enum": [
+        "request",
+        "response",
+        "pair",
+        "conversation"
+      ],
+      "title": "Target",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "provider": {
+      "title": "Provider",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "revision": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Revision"
+    },
+    "snapshot": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Snapshot"
+    },
+    "unit": {
+      "title": "Unit",
+      "type": "string"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "title": "Targets",
+      "type": "array"
+    },
+    "specs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Specs",
+      "type": "array"
+    },
+    "context": {
+      "$ref": "#/$defs/ContextMode"
+    },
+    "max_input_tokens": {
+      "title": "Max Input Tokens",
+      "type": "integer"
+    },
+    "reasoning_effort": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reasoning Effort"
+    }
+  },
+  "required": [
+    "provider",
+    "model",
+    "unit",
+    "targets",
+    "specs",
+    "context",
+    "max_input_tokens"
+  ],
+  "title": "BackendConfig",
+  "type": "object"
+}

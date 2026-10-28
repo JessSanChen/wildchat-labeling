@@ -1,0 +1,15 @@
+# Sampling design v1 (see DESIGN_v0.2.md §3). Families are assigned to splits by salted hash, so
+# splits are family-disjoint by construction. Within a split, rows are drawn uniformly without
+# replacement (reservoir sampling), so inclusion probability = n_split / N_split.
+sample_version: v1
+seed: 20261028
+family_salt: "REPLACE-BEFORE-REAL-RUN"   # any fixed string; recorded privately with the manifest
+min_first_turn_chars: 32                 # shorter normalized first turns form singleton families
+split_proportions:                       # of all families in the pinned corpus
+  smoke: 0.02
+  survey: 0.49
+  confirmation: 0.49
+counts:
+  smoke: 100
+  survey: 5000
+  confirmation: 2000

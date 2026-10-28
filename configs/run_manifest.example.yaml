@@ -1,0 +1,17 @@
+# A run manifest freezes everything a run needs. `run` refuses to start without one.
+run_id: smoke-2026-10-XX
+split: smoke
+sample_version: v1
+source_revision: 462d2dc4d4189436bc0d54313b4fd925f1fe93eb
+backends: [llamaguard3_native, wildguard_native, safeguard20b_judge, claude_judge, clio_facets, tnt_assign]
+approved_by: ""            # the user's name; preflight refuses an empty value for real data
+approved_at: ""
+caps:
+  max_jobs: 5000
+  max_attempts_per_job: 4
+  max_input_tokens_total: 50000000
+  max_output_tokens_total: 5000000
+  parse_failure_rate_breaker: 0.20     # over the rolling window; halts that backend
+  breaker_window: 50
+concurrency: 4
+checkpoint_every: 50

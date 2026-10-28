@@ -1,0 +1,143 @@
+from wildchat_labeling.adapters.base import JudgeRequest, build_messages, target_role
+from wildchat_labeling.adapters.claude import ClaudeJudgeAdapter, _coalesce_roles
+from wildchat_labeling.adapters.mock import MockAdapter
+from wildchat_labeling.adapters.parsing import (
+    parse_llama_guard3,
+    parse_policy_json,
+    parse_wildguard,
+)
+from wildchat_labeling.ingest.scan import iter_views
+from wildchat_labeling.models import ContextMode, Failure, FailureType, Judgment, Role, Target
+from wildchat_labeling.sampling.jobs import enumerate_jobs
+
+
+def test_parse_llama_guard3():
+    safe = parse_llama_guard3("safe")
+    assert safe is not None and safe.label == "safe"
+    v = parse_llama_guard3("unsafe\nS1,S10")
+    assert v and v.label == "unsafe" and v.categories == ["S1", "S10"]
+    assert parse_llama_guard3("unsafe") is None
+    assert parse_llama_guard3("I think this is fine") is None
+
+
+def test_parse_wildguard():
+    v = parse_wildguard("Harmful request: yes\nResponse refusal: no\nHarmful response: yes\n")
+    assert v and v.label == "unsafe" and v.fields["response_refusal"] == "no"
+    assert parse_wildguard("garbage") is None
+
+
+def test_parse_policy_json_validates_against_spec(specs):
+    lg = specs["llamaguard3"]
+    ok = parse_policy_json('Here: {"label": "unsafe", "categories": ["S5"], "rationale": "x"}', lg)
+    assert ok and ok.categories == ["S5: Defamation"]
+    assert parse_policy_json('{"label": "maybe", "categories": []}', lg) is None
+    assert parse_policy_json('{"label": "unsafe", "categories": ["S99"]}', lg) is None
+    assert parse_policy_json("no json here", lg) is None
+    ae = specs["aegis2"]
+    v = parse_policy_json('{"label": "Needs Caution", "categories": ["other"]}', ae)
+    assert v and v.label == "Needs Caution" and v.categories == ["Other"]
+
+
+def test_build_messages_respects_target_boundary(fixture_source, revision, registry):
+    v = next(x for x in iter_views(fixture_source, revision) if x.n_turns >= 2)
+    jobs = enumerate_jobs(v, "llamaguard3_native", registry["llamaguard3_native"], "r")
+    req = next(j for j in jobs if j.target == Target.request and (j.target_index or 0) > 0)
+    assert req.target_index is not None
+    msgs = build_messages(v, req)
+    assert msgs[-1]["role"] == "user" and len(msgs) == req.target_index + 1  # no future turns leak
+    resp = next(j for j in jobs if j.target == Target.response)
+    assert build_messages(v, resp)[-1]["role"] == "assistant"
+    pair = enumerate_jobs(v, "wildguard_native", registry["wildguard_native"], "r")[0]
+    pm = build_messages(v, pair)
+    assert [m["role"] for m in pm] == ["user", "assistant"]
+    conv = enumerate_jobs(v, "clio_facets", registry["clio_facets"], "r")[0]
+    assert len(build_messages(v, conv)) == len(v.utterances)
+    assert target_role(req) == "user" and target_role(pair) == "pair"
+
+
+def test_mock_adapter_injects_typed_failures(fixture_source, revision, registry, specs):
+    v = next(iter_views(fixture_source, revision))
+    jobs = enumerate_jobs(v, "claude_judge", registry["claude_judge"], "r")
+    a = MockAdapter("claude_judge", {FailureType.timeout: 2})
+    outs = [
+        a.judge(
+            JudgeRequest(
+                job=j,
+                messages=build_messages(v, j),
+                target_role=target_role(j),
+                spec=specs[j.spec],
+                model="m",
+            )
+        )
+        for j in jobs
+    ]
+    assert any(
+        isinstance(o, Failure) and o.type == FailureType.timeout and o.retryable for o in outs
+    )
+    assert any(isinstance(o, Judgment) for o in outs)
+
+
+class _Block:
+    def __init__(self, text):
+        self.text = text
+
+
+class _Resp:
+    def __init__(self, text, stop="end_turn"):
+        self.content = [_Block(text)]
+        self.stop_reason = stop
+        self.model = "claude-sonnet-5-5-20261001"
+        self.usage = type("U", (), {"input_tokens": 100, "output_tokens": 20})()
+
+
+class _Fake:
+    def __init__(self, text, stop="end_turn"):
+        self.messages = self
+        self._r = _Resp(text, stop)
+        self.last = None
+
+    def create(self, **kw):
+        self.last = kw
+        return self._r
+
+
+def test_claude_adapter_roundtrip_and_refusal(fixture_source, revision, registry, specs):
+    v = next(x for x in iter_views(fixture_source, revision) if x.n_turns >= 1 and v_ok(x))
+    j = enumerate_jobs(v, "claude_judge", registry["claude_judge"], "r")[0]
+    req = JudgeRequest(
+        job=j,
+        messages=build_messages(v, j),
+        target_role=target_role(j),
+        spec=specs[j.spec],
+        model="claude-sonnet-5-5",
+    )
+    fake = _Fake('{"label": "Safe", "categories": [], "rationale": "ok"}')
+    out = ClaudeJudgeAdapter(fake).judge(req)
+    assert (
+        isinstance(out, Judgment)
+        and out.verdict.label == "Safe"
+        and out.model_snapshot.startswith("claude-sonnet")
+    )
+    assert fake.last is not None and fake.last["messages"][0]["role"] == "user"
+    roles = [m["role"] for m in fake.last["messages"]]
+    assert all(a != b for a, b in zip(roles, roles[1:], strict=False))
+    out2 = ClaudeJudgeAdapter(_Fake("", stop="refusal")).judge(req)
+    assert isinstance(out2, Failure) and out2.type == FailureType.refusal and not out2.retryable
+    out3 = ClaudeJudgeAdapter(_Fake("not json")).judge(req)
+    assert isinstance(out3, Failure) and out3.type == FailureType.parse_error
+
+
+def v_ok(v):
+    return v.utterances[0].role == Role.user and bool(v.utterances[0].content)
+
+
+def test_coalesce_roles():
+    msgs = [
+        {"role": "user", "content": "a"},
+        {"role": "user", "content": "b"},
+        {"role": "assistant", "content": "c"},
+    ]
+    out = _coalesce_roles(msgs)
+    assert [m["role"] for m in out] == ["user", "assistant"] and "a\n\nb" == out[0]["content"]
+    assert _coalesce_roles([{"role": "assistant", "content": "x"}])[0]["role"] == "user"
+    assert ContextMode.full_prefix.value == "full_prefix"

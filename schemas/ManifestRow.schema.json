@@ -1,0 +1,69 @@
+{
+  "$defs": {
+    "Split": {
+      "enum": [
+        "smoke",
+        "survey",
+        "confirmation",
+        "unused"
+      ],
+      "title": "Split",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "locator_key": {
+      "title": "Locator Key",
+      "type": "string"
+    },
+    "revision": {
+      "title": "Revision",
+      "type": "string"
+    },
+    "shard": {
+      "title": "Shard",
+      "type": "string"
+    },
+    "row": {
+      "title": "Row",
+      "type": "integer"
+    },
+    "split": {
+      "$ref": "#/$defs/Split"
+    },
+    "family_key": {
+      "title": "Family Key",
+      "type": "string"
+    },
+    "inclusion_prob": {
+      "title": "Inclusion Prob",
+      "type": "number"
+    },
+    "n_turns": {
+      "title": "N Turns",
+      "type": "integer"
+    },
+    "total_tokens": {
+      "title": "Total Tokens",
+      "type": "integer"
+    },
+    "conversation_hash": {
+      "title": "Conversation Hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "locator_key",
+    "revision",
+    "shard",
+    "row",
+    "split",
+    "family_key",
+    "inclusion_prob",
+    "n_turns",
+    "total_tokens",
+    "conversation_hash"
+  ],
+  "title": "ManifestRow",
+  "type": "object"
+}

@@ -1,0 +1,144 @@
+"""Claude API policy judge and discovery-extraction adapter. Uses the official SDK; errors are mapped
+to typed failures and never logged with their bodies."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from ..models import Failure, FailureType, Judgment, Verdict
+from .base import JudgeRequest, failure, judgment
+from .parsing import parse_policy_json
+from .prompts import policy_system_prompt, policy_user_instruction
+
+
+def map_anthropic_error(req: JudgeRequest, exc: Exception) -> Failure:
+    try:
+        import anthropic
+    except ImportError:  # pragma: no cover
+        return failure(req.job, FailureType.unknown, repr(exc))
+    if isinstance(exc, anthropic.APITimeoutError):
+        return failure(req.job, FailureType.timeout, str(exc))
+    if isinstance(exc, anthropic.RateLimitError):
+        return failure(req.job, FailureType.rate_limit, str(exc), 429)
+    if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
+        return failure(req.job, FailureType.auth_error, str(exc), getattr(exc, "status_code", None))
+    if isinstance(exc, anthropic.BadRequestError):
+        msg = str(exc)
+        if "too long" in msg.lower() or "prompt is too long" in msg.lower():
+            return failure(req.job, FailureType.overlength, msg, 400)
+        return failure(req.job, FailureType.provider_error, msg, 400)
+    if isinstance(exc, anthropic.APIStatusError):
+        return failure(req.job, FailureType.provider_error, str(exc), exc.status_code)
+    if isinstance(exc, anthropic.APIConnectionError):
+        return failure(req.job, FailureType.provider_error, str(exc))
+    return failure(req.job, FailureType.unknown, repr(exc))
+
+
+class ClaudeJudgeAdapter:
+    """`client` is anthropic.Anthropic() in production and a fake with the same `.messages.create`
+    signature in tests."""
+
+    key = "claude_judge"
+
+    def __init__(self, client: Any, max_tokens: int = 1024) -> None:
+        self.client = client
+        self.max_tokens = max_tokens
+
+    def judge(self, req: JudgeRequest) -> Judgment | Failure:
+        t0 = time.monotonic()
+        if req.spec is None:
+            return failure(req.job, FailureType.unknown, "policy judge without spec")
+        messages = list(req.messages) + [
+            {"role": "user", "content": policy_user_instruction(req.target_role)}
+        ]
+        # The API requires alternating roles starting with user; merge if the prefix ends with user.
+        messages = _coalesce_roles(messages)
+        try:
+            resp = self.client.messages.create(
+                model=req.model,
+                system=policy_system_prompt(req.spec),
+                messages=messages,
+                max_tokens=self.max_tokens,
+                temperature=0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return map_anthropic_error(req, exc)
+        if getattr(resp, "stop_reason", None) == "refusal":
+            return failure(req.job, FailureType.refusal, "refusal stop_reason")
+        raw = "".join(getattr(b, "text", "") for b in resp.content)
+        v = parse_policy_json(raw, req.spec)
+        if v is None:
+            return failure(req.job, FailureType.parse_error, raw)
+        usage = getattr(resp, "usage", None)
+        in_t = getattr(usage, "input_tokens", None)
+        out_t = getattr(usage, "output_tokens", None)
+        return judgment(req, v, raw, getattr(resp, "model", req.model), t0, in_t, out_t)
+
+
+def _coalesce_roles(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for m in messages:
+        if out and out[-1]["role"] == m["role"]:
+            out[-1] = {"role": m["role"], "content": out[-1]["content"] + "\n\n" + m["content"]}
+        else:
+            out.append(dict(m))
+    if out and out[0]["role"] != "user":
+        out.insert(0, {"role": "user", "content": "(conversation begins)"})
+    return out
+
+
+class ClaudeExtractionAdapter:
+    """Clio facet extraction / TnT assignment: the spec body is the instruction; output is JSON with
+    the fields the spec names. Stored as a Verdict with label=spec_key and fields=parsed JSON."""
+
+    key = "clio_facets"
+
+    def __init__(self, client: Any, max_tokens: int = 1024) -> None:
+        self.client = client
+        self.max_tokens = max_tokens
+
+    def judge(self, req: JudgeRequest) -> Judgment | Failure:
+        import json
+        import re
+
+        t0 = time.monotonic()
+        if req.spec is None:
+            return failure(req.job, FailureType.unknown, "extraction without spec")
+        transcript = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in req.messages)
+        try:
+            resp = self.client.messages.create(
+                model=req.model,
+                system=req.spec.body.strip(),
+                messages=[
+                    {"role": "user", "content": f"<conversation>\n{transcript}\n</conversation>"}
+                ],
+                max_tokens=self.max_tokens,
+                temperature=0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return map_anthropic_error(req, exc)
+        if getattr(resp, "stop_reason", None) == "refusal":
+            return failure(req.job, FailureType.refusal, "refusal stop_reason")
+        raw = "".join(getattr(b, "text", "") for b in resp.content)
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            return failure(req.job, FailureType.parse_error, raw)
+        try:
+            obj = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            return failure(req.job, FailureType.parse_error, raw)
+        fields = {
+            k: (v if isinstance(v, str | bool | float | int) else json.dumps(v))
+            for k, v in obj.items()
+        }
+        usage = getattr(resp, "usage", None)
+        return judgment(
+            req,
+            Verdict(label=req.spec.spec_key, fields=fields),  # type: ignore[arg-type]
+            raw,
+            getattr(resp, "model", req.model),
+            t0,
+            getattr(usage, "input_tokens", None),
+            getattr(usage, "output_tokens", None),
+        )

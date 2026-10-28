@@ -1,0 +1,252 @@
+{
+  "$defs": {
+    "ModerationFlags": {
+      "description": "Inherited OpenAI moderation for one utterance, with slash/underscore spellings coalesced.",
+      "properties": {
+        "flagged": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flagged"
+        },
+        "categories": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Categories",
+          "type": "object"
+        },
+        "spelling": {
+          "default": "none",
+          "title": "Spelling",
+          "type": "string"
+        }
+      },
+      "title": "ModerationFlags",
+      "type": "object"
+    },
+    "Role": {
+      "enum": [
+        "user",
+        "assistant"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "SourceLocator": {
+      "description": "Unique source location: pinned revision + shard file + row index within the shard.",
+      "properties": {
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "shard": {
+          "title": "Shard",
+          "type": "string"
+        },
+        "row": {
+          "title": "Row",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "shard",
+        "row"
+      ],
+      "title": "SourceLocator",
+      "type": "object"
+    },
+    "Utterance": {
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Language"
+        },
+        "token_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Count"
+        },
+        "turn_identifier": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Identifier"
+        },
+        "toxic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Toxic"
+        }
+      },
+      "required": [
+        "index",
+        "role",
+        "content"
+      ],
+      "title": "Utterance",
+      "type": "object"
+    }
+  },
+  "description": "Minimized view of one source row. Restricted when built from real data.",
+  "properties": {
+    "locator": {
+      "$ref": "#/$defs/SourceLocator"
+    },
+    "conversation_hash": {
+      "title": "Conversation Hash",
+      "type": "string"
+    },
+    "model": {
+      "title": "Model",
+      "type": "string"
+    },
+    "timestamp": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Timestamp"
+    },
+    "n_turns": {
+      "title": "N Turns",
+      "type": "integer"
+    },
+    "language": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Language"
+    },
+    "utterances": {
+      "items": {
+        "$ref": "#/$defs/Utterance"
+      },
+      "title": "Utterances",
+      "type": "array"
+    },
+    "moderation": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ModerationFlags"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Moderation",
+      "type": "array"
+    },
+    "detoxify_max_toxicity": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Detoxify Max Toxicity"
+    },
+    "toxic": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Toxic"
+    },
+    "redacted": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Redacted"
+    },
+    "family_key": {
+      "title": "Family Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "locator",
+    "conversation_hash",
+    "model",
+    "timestamp",
+    "n_turns",
+    "language",
+    "utterances",
+    "moderation",
+    "detoxify_max_toxicity",
+    "toxic",
+    "redacted",
+    "family_key"
+  ],
+  "title": "ConversationView",
+  "type": "object"
+}

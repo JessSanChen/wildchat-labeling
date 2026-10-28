@@ -1,0 +1,50 @@
+[project]
+name = "wildchat-labeling"
+version = "0.1.0"
+description = "Phase 1 survey of judgment and discovery methods on WildChat (code and synthetic fixtures only)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "pydantic>=2.7",
+  "polars>=1.0",
+  "pyarrow>=16",
+  "duckdb>=1.0",
+  "pyyaml>=6",
+  "typer>=0.12",
+  "httpx>=0.27",
+  "anthropic>=0.40",
+  "huggingface-hub[cli]>=0.30",
+]
+
+[project.scripts]
+wildchat-labeling = "wildchat_labeling.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "pyright>=1.1.380"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wildchat_labeling"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "W"]
+ignore = ["E501", "B008"]  # formatter owns line length; B008 is the typer.Option idiom
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+"fixtures/*" = ["E501"]
+
+[tool.pyright]
+include = ["src", "tests", "fixtures"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

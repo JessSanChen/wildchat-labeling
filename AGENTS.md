@@ -57,7 +57,7 @@ tests/
 
 ## 5. Synthetic fixtures
 
-Generate fixtures with a seeded script in `fixtures/synthetic/generate.py` that mirrors the pinned source schema (see DESIGN_v0.2.md §3 and the field list in SOURCES.md [R7]), including: multi-turn conversations, duplicated `conversation_hash` values, short first turns (to exercise the singleton-family rule), both slash and underscore moderation spellings, empty-content utterances, non-English `language` values, and overlength turns. Fixture text must be obviously artificial (lorem-style or templated), never paraphrased from real data.
+Generate fixtures with a seeded script in `fixtures/synthetic/generate.py` that mirrors the pinned source schema (see DESIGN_v0.2.md §3 and the field list in SOURCES.md [R7]), including: multi-turn conversations, duplicated `conversation_hash` values, short first turns (to exercise the conversation-hash fallback in the family rule), both slash and underscore moderation spellings, empty-content utterances, non-English `language` values, and overlength turns. Fixture text must be obviously artificial (lorem-style or templated), never paraphrased from real data.
 
 ## 6. Definition of done for the Phase 1 code handoff
 

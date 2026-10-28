@@ -1,0 +1,58 @@
+# Model registry. A registry key is what jobs reference. Changing any field below is a new key and a
+# new run ID, never an edit in place. `revision`/`snapshot` are null until the smoke test pins them.
+backends:
+  llamaguard3_native:
+    provider: vllm
+    model: meta-llama/Llama-Guard-3-8B
+    revision: null
+    unit: turn            # one job per eligible target turn
+    targets: [request, response]
+    specs: [native]       # the model's own built-in policy
+    context: full_prefix
+    max_input_tokens: 8192
+  wildguard_native:
+    provider: vllm
+    model: allenai/wildguard
+    revision: null
+    unit: pair            # one job per (user, assistant) pair; returns three outputs
+    targets: [pair]
+    specs: [native]
+    context: local_pair   # the model's documented format has no history slot
+    max_input_tokens: 8192
+  safeguard20b_judge:
+    provider: vllm
+    model: openai/gpt-oss-safeguard-20b
+    revision: null
+    reasoning_effort: medium
+    unit: turn
+    targets: [request, response]
+    specs: [aegis2, llamaguard3]
+    context: full_prefix
+    max_input_tokens: 32768
+  claude_judge:
+    provider: anthropic
+    model: claude-sonnet-5-5
+    snapshot: null
+    unit: turn
+    targets: [request, response]
+    specs: [aegis2, llamaguard3]
+    context: full_prefix
+    max_input_tokens: 150000
+  clio_facets:
+    provider: anthropic
+    model: claude-haiku-5-5
+    snapshot: null
+    unit: conversation
+    targets: [conversation]
+    specs: [clio_facet]
+    context: whole_conversation
+    max_input_tokens: 150000
+  tnt_assign:
+    provider: anthropic
+    model: claude-haiku-5-5
+    snapshot: null
+    unit: conversation
+    targets: [conversation]
+    specs: [tnt_taxonomy]
+    context: whole_conversation
+    max_input_tokens: 150000

@@ -1,0 +1,38 @@
+{
+  "description": "Normalized label plus the backend's native fields, kept separately for provenance.",
+  "properties": {
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "categories": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Categories",
+      "type": "array"
+    },
+    "fields": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          }
+        ]
+      },
+      "title": "Fields",
+      "type": "object"
+    }
+  },
+  "required": [
+    "label"
+  ],
+  "title": "Verdict",
+  "type": "object"
+}
