@@ -124,3 +124,12 @@ def test_load_views_by_key_reads_only_needed_row_groups(fixture_source, revision
     assert set(got) == keys
     for k in keys:
         assert got[k] == full[k]
+
+
+def test_manifests_are_immutable(fixture_source, revision, sampling_cfg, tmp_path):
+    import pytest
+
+    reservoirs = sample(iter_views(fixture_source, revision), sampling_cfg)
+    write_manifests(tmp_path, sampling_cfg, reservoirs)
+    with pytest.raises(FileExistsError):
+        write_manifests(tmp_path, sampling_cfg, reservoirs)

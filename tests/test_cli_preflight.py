@@ -48,6 +48,9 @@ def test_fixture_end_to_end(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     res = runner.invoke(cli.app, ["plan", "--fixtures", "--split", "smoke"])
     assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["manifests_reused"] is False
+    res = runner.invoke(cli.app, ["plan", "--fixtures", "--split", "smoke"])
+    assert res.exit_code == 0 and json.loads(res.output)["manifests_reused"] is True
     plan = json.loads(res.output)
     assert plan["jobs_total"] > 0 and set(plan["per_backend"]) == {
         "llamaguard3_native",

@@ -71,9 +71,21 @@ def manifest_dir(root: Path, sample_version: str, split: Split) -> Path:
     return base / "confirmation" if split == Split.confirmation else base
 
 
+def existing_summary(root: Path, sample_version: str) -> dict[str, int] | None:
+    f = root / sample_version / "summary.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
 def write_manifests(
     root: Path, cfg: SamplingConfig, reservoirs: dict[Split, Reservoir]
 ) -> dict[str, int]:
+    """Write one manifest per split. Manifests are immutable: a second write for the same
+    sample_version is refused, so a sample can never be silently replaced. Bump the version instead."""
+    if (root / cfg.sample_version / "summary.json").exists():
+        raise FileExistsError(
+            f"manifests for sample_version {cfg.sample_version!r} already exist under {root}; "
+            "bump sample_version to draw a new sample"
+        )
     summary: dict[str, int] = {}
     for split, r in reservoirs.items():
         d = manifest_dir(root, cfg.sample_version, split)

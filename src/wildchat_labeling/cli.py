@@ -15,7 +15,7 @@ from .ingest.scan import iter_views, load_views_by_key
 from .models import ALL_MODELS, FailureType, Split
 from .preflight import all_ok, run_preflight
 from .sampling.jobs import enumerate_jobs, summarize
-from .sampling.plan import read_manifest, sample, write_manifests
+from .sampling.plan import existing_summary, read_manifest, sample, write_manifests
 from .specs.loader import load_specs, pin_spec
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -78,8 +78,16 @@ def plan(
             update={"counts": {Split.smoke: 10, Split.survey: 60, Split.confirmation: 30}}
         )
     registry = load_registry(registry_cfg)
-    reservoirs = sample(iter_views(source, revision, cfg.min_first_turn_chars), cfg)
-    summary = write_manifests(manifests_root, cfg, reservoirs)
+    reused = existing_summary(manifests_root, cfg.sample_version)
+    if reused is not None:
+        logging.getLogger(__name__).info(
+            "manifests for %s already exist; reusing (bump sample_version to resample)",
+            cfg.sample_version,
+        )
+        summary = reused
+    else:
+        reservoirs = sample(iter_views(source, revision, cfg.min_first_turn_chars), cfg)
+        summary = write_manifests(manifests_root, cfg, reservoirs)
     rows = read_manifest(manifests_root, cfg.sample_version, split)
     views = load_views_by_key(
         source, revision, {r.locator_key for r in rows}, cfg.min_first_turn_chars
@@ -92,6 +100,7 @@ def plan(
     ]
     out = {
         "sample": summary,
+        "manifests_reused": reused is not None,
         "split_planned": split.value,
         "conversations": len(views),
         "jobs_total": len(jobs),
