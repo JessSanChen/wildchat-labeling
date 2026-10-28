@@ -48,11 +48,6 @@ export HF_HOME=/workspace/hf-cache
 export WC_FAMILY_SALT=$(openssl rand -hex 16)   # generated once; never committed
 ENV
 fi
-export WILDCHAT_DATA_ROOT=$DATA_ROOT
-export WILDCHAT_CODE_ROOT=$CODE_ROOT/wildchat-labeling
-export HF_HOME=/workspace/hf-cache
-export VLLM_BASE_URL=http://127.0.0.1:8000/v1
-ENV
 grep -q 'wildchat.env' ~/.bashrc || echo 'source /workspace/wildchat.env' >> ~/.bashrc
 # shellcheck disable=SC1091
 source /workspace/wildchat.env
