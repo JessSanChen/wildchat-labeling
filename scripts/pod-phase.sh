@@ -4,8 +4,10 @@
 set -u
 source /workspace/wildchat.env
 MODEL=$1; REV=$2; MAXLEN=$3; BACKEND=$4; shift 4
-M=$WC_DATA_ROOT/runs/smoke-v1.manifest.yaml
-L=$WC_DATA_ROOT/runs/smoke-v1-$BACKEND.log
+# Manifest from $WC_RUN_MANIFEST (default: the smoke-v1 manifest); logs are named by run id.
+M=${WC_RUN_MANIFEST:-$WC_DATA_ROOT/runs/smoke-v1.manifest.yaml}
+RUN_ID=$(grep -E '^run_id:' "$M" | awk '{print $2}')
+L=$WC_DATA_ROOT/runs/$RUN_ID-$BACKEND.log
 VL=/workspace/vllm-$BACKEND.log
 tmux kill-session -t vllm 2>/dev/null; sleep 3
 tmux new -d -s vllm "source /workspace/wildchat.env; /workspace/vllm-venv/bin/vllm serve $MODEL --revision $REV --served-model-name $MODEL --port 8000 --max-model-len $MAXLEN --gpu-memory-utilization 0.90 --disable-log-requests $* 2>&1 | tee $VL"
