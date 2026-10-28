@@ -198,14 +198,28 @@ def run(
     vllm_url: str | None = typer.Option(None, envvar="WC_VLLM_URL"),
     max_jobs: int | None = None,
     skip_preflight: bool = typer.Option(False, help="fixtures only"),
+    backend: list[str] | None = typer.Option(
+        None,
+        "--backend",
+        help="run only these backends of the manifest (repeatable); same run_id, same ledger",
+    ),
 ) -> None:
-    """Execute (or resume) a run. Same command on the same ledger resumes incomplete jobs only."""
+    """Execute (or resume) a run. Same command on the same ledger resumes incomplete jobs only.
+
+    `--backend` restricts one invocation to a subset of the manifest's backends, so vLLM-served
+    models can be run one at a time against the same ledger."""
     _log()
     from .ledger.sqlite import Ledger
     from .runner import Runner
 
     source, manifests_root, runs_root, revision = _roots(fixtures, data_root)
     manifest = load_run_manifest(run_manifest)
+    if backend:
+        unknown = sorted(set(backend) - set(manifest.backends))
+        if unknown:
+            typer.echo(f"[FAIL] --backend not in manifest: {unknown}", err=True)
+            raise typer.Exit(code=1)
+        manifest = manifest.model_copy(update={"backends": list(backend)})
     registry = load_registry(registry_cfg)
     specs = load_specs(REPO / "policies")
     if not (fixtures and skip_preflight):
@@ -270,6 +284,7 @@ def resume(
     mock_backends: bool = False,
     data_root: Path | None = None,
     max_jobs: int | None = None,
+    backend: list[str] | None = typer.Option(None, "--backend"),
 ) -> None:
     """Alias for `run` on an existing ledger: resets stale claims and continues incomplete jobs."""
     run(
@@ -278,6 +293,7 @@ def resume(
         mock_backends=mock_backends,
         data_root=data_root,
         max_jobs=max_jobs,
+        backend=backend,
     )
 
 

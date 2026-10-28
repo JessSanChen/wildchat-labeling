@@ -131,3 +131,45 @@ def test_specs_load_and_drafts_are_not_pinned(specs):
     assert "<BEGIN UNSAFE CONTENT CATEGORIES>" in specs["aegis2"].body
     assert "S14 - Code Interpreter Abuse" in specs["llamaguard3"].body
     assert len(specs["aegis2"].categories) == 14 and len(specs["llamaguard3"].categories) == 14
+
+
+def test_run_backend_filter_shares_one_ledger(tmp_path, monkeypatch):
+    """Two invocations with different --backend subsets accumulate in the same run ledger."""
+    monkeypatch.setattr(cli, "FIXTURE_DATA", tmp_path / "fx")
+    assert (
+        runner.invoke(
+            cli.app, ["gen-fixtures", "--out", str(tmp_path / "fx"), "--n", "120"]
+        ).exit_code
+        == 0
+    )
+    assert runner.invoke(cli.app, ["plan", "--fixtures", "--split", "smoke"]).exit_code == 0
+    m = tmp_path / "m.yaml"
+    m.write_text(
+        yaml.safe_dump(
+            {
+                "run_id": "filt",
+                "split": "smoke",
+                "sample_version": "v1",
+                "source_revision": cli.FIXTURE_REVISION,
+                "backends": ["llamaguard3_native", "claude_judge"],
+                "approved_by": "test",
+            }
+        )
+    )
+    base = ["run", "--run-manifest", str(m), "--fixtures", "--mock-backends", "--skip-preflight"]
+    r1 = runner.invoke(cli.app, base + ["--backend", "llamaguard3_native"])
+    assert r1.exit_code == 0, r1.output
+    r2 = runner.invoke(cli.app, base + ["--backend", "claude_judge"])
+    assert r2.exit_code == 0, r2.output
+    bad = runner.invoke(cli.app, base + ["--backend", "nope"])
+    assert bad.exit_code == 1
+    res = runner.invoke(cli.app, ["status", "--run-manifest", str(m), "--fixtures"])
+    assert res.exit_code == 0, res.output
+    counts = json.loads(res.output)["counts"]
+    flat = {k: v for k, v in counts.items() if isinstance(v, int)}
+    for v in counts.values():
+        if isinstance(v, dict):
+            for k2, n in v.items():
+                flat[k2] = flat.get(k2, 0) + n
+    assert flat.get("pending", 0) == 0 and flat.get("claimed", 0) == 0
+    assert sum(flat.values()) > 0
