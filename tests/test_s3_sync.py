@@ -23,6 +23,7 @@ def test_sync_dir_invokes_aws_sync_without_delete(tmp_path):
     argv = (tmp_path / "aws.log").read_text().strip()
     assert argv.startswith(f"s3 sync {tmp_path / 'run'} s3://bkt/wildchat/runs/r1/")
     assert "--delete" not in argv and "--no-progress" in argv
+    assert "--exclude ledger.sqlite " in argv and "--exclude ledger.sqlite-*" in argv
 
 
 def test_failed_sync_is_reported_not_raised(tmp_path):

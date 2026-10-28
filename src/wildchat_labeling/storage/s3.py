@@ -68,8 +68,21 @@ class S3Sync:
 
     def sync_dir(self, local: Path, subpath: str, timeout: int = 1800) -> SyncResult:
         """Upload new/changed files under `local` to <prefix>/<subpath>/. Never deletes remotely."""
+        # The live SQLite file and its WAL/SHM are never a consistent copy; the runner's
+        # transaction-consistent `ledger-backup.sqlite` is what goes up.
         res = self._run(
-            ["s3", "sync", str(local), self.uri(subpath), "--no-progress", "--only-show-errors"],
+            [
+                "s3",
+                "sync",
+                str(local),
+                self.uri(subpath),
+                "--no-progress",
+                "--only-show-errors",
+                "--exclude",
+                "ledger.sqlite",
+                "--exclude",
+                "ledger.sqlite-*",
+            ],
             timeout,
         )
         if res.ok:
