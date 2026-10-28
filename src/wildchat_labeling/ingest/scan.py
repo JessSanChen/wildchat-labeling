@@ -87,17 +87,37 @@ def iter_views(source_dir: Path, revision: str, min_chars: int = 32) -> Iterator
             yield build_view(revision, shard.name, row, rec, min_chars)
 
 
+def read_rows(shard: Path, rows: set[int]) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Read only the given row indices of one shard, touching only the row groups that hold them.
+    Row indices are shard-relative, as in SourceLocator."""
+    pf = pq.ParquetFile(shard)
+    present = [c for c in VIEW_COLUMNS if c in pf.schema_arrow.names]
+    md = pf.metadata
+    start = 0
+    for rg in range(md.num_row_groups):
+        n = md.row_group(rg).num_rows
+        local = sorted(r - start for r in rows if start <= r < start + n)
+        if local:
+            table = pf.read_row_group(rg, columns=present)
+            for off, rec in zip(local, table.take(local).to_pylist(), strict=True):
+                yield start + off, rec
+        start += n
+
+
 def load_views_by_key(
     source_dir: Path, revision: str, keys: set[str], min_chars: int = 32
 ) -> dict[str, ConversationView]:
-    """Second pass: materialize only the sampled rows. Keys are locator keys."""
-    wanted_shards = {k.split(":")[1] for k in keys}
+    """Second pass: materialize only the sampled rows, reading only their row groups."""
+    wanted: dict[str, set[int]] = {}
+    for k in keys:
+        _, shard_name, row = k.rsplit(":", 2)
+        wanted.setdefault(shard_name, set()).add(int(row))
     out: dict[str, ConversationView] = {}
     for shard in list_shards(source_dir):
-        if shard.name not in wanted_shards:
+        rows = wanted.get(shard.name)
+        if not rows:
             continue
-        for row, rec in iter_raw_rows(shard):
+        for row, rec in read_rows(shard, rows):
             key = SourceLocator(revision=revision, shard=shard.name, row=row).key
-            if key in keys:
-                out[key] = build_view(revision, shard.name, row, rec, min_chars)
+            out[key] = build_view(revision, shard.name, row, rec, min_chars)
     return out

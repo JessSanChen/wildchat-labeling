@@ -107,3 +107,20 @@ def test_second_pass_loads_only_requested(fixture_source, revision):
     first = next(iter_views(fixture_source, revision))
     got = load_views_by_key(fixture_source, revision, {first.locator.key})
     assert set(got) == {first.locator.key}
+
+
+def test_load_views_by_key_reads_only_needed_row_groups(fixture_source, revision, tmp_path):
+    """Rewrite a fixture shard with tiny row groups; row-group-targeted reads must equal a full scan."""
+    import pyarrow.parquet as pq
+
+    src = list_shards(fixture_source)[0]
+    small = tmp_path / "src"
+    small.mkdir()
+    pq.write_table(pq.read_table(src), small / src.name, row_group_size=7)
+    full = {v.locator.key: v for v in iter_views(small, revision)}
+    assert pq.ParquetFile(small / src.name).metadata.num_row_groups > 3
+    keys = set(list(full)[::9])  # spread across row groups
+    got = load_views_by_key(small, revision, keys)
+    assert set(got) == keys
+    for k in keys:
+        assert got[k] == full[k]
