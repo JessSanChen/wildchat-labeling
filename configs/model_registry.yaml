@@ -9,7 +9,7 @@ backends:
     targets: [request, response]
     specs: [native]       # the model's own built-in policy
     context: full_prefix
-    max_input_tokens: 8192
+    max_input_tokens: 7000   # served window 8192 on the 24 GB smoke card minus ~1k for the chat template; revisit on a 48 GB card
   wildguard_native:
     provider: vllm
     model: allenai/wildguard
@@ -18,7 +18,7 @@ backends:
     targets: [pair]
     specs: [native]
     context: local_pair   # the model's documented format has no history slot
-    max_input_tokens: 8192
+    max_input_tokens: 7000   # served window 8192 on the 24 GB smoke card minus ~1k for the chat template; revisit on a 48 GB card
   safeguard20b_judge:
     provider: vllm
     model: openai/gpt-oss-safeguard-20b
@@ -28,7 +28,7 @@ backends:
     targets: [request, response]
     specs: [aegis2, llamaguard3]
     context: full_prefix
-    max_input_tokens: 32768
+    max_input_tokens: 13000   # served window 16384 on the 24 GB smoke card minus policy (~2.5k) and output; revisit on a 48 GB card
   claude_judge:
     provider: anthropic
     model: claude-sonnet-5-5
