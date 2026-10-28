@@ -60,12 +60,19 @@ class ClaudeJudgeAdapter:
                 system=policy_system_prompt(req.spec),
                 messages=messages,
                 max_tokens=self.max_tokens,
-                temperature=0,
+                # effort comes from the registry via the request; None sends the model default
+                **(
+                    {"output_config": {"effort": req.reasoning_effort}}
+                    if req.reasoning_effort
+                    else {}
+                ),
             )
         except Exception as exc:  # noqa: BLE001
             return map_anthropic_error(req, exc)
         if getattr(resp, "stop_reason", None) == "refusal":
-            return failure(req.job, FailureType.refusal, "refusal stop_reason")
+            details = getattr(resp, "stop_details", None)
+            category = getattr(details, "category", None) or "unspecified"
+            return failure(req.job, FailureType.refusal, f"refusal stop_reason category={category}")
         raw = "".join(getattr(b, "text", "") for b in resp.content)
         v = parse_policy_json(raw, req.spec)
         if v is None:
@@ -114,12 +121,19 @@ class ClaudeExtractionAdapter:
                     {"role": "user", "content": f"<conversation>\n{transcript}\n</conversation>"}
                 ],
                 max_tokens=self.max_tokens,
-                temperature=0,
+                # effort comes from the registry via the request; None sends the model default
+                **(
+                    {"output_config": {"effort": req.reasoning_effort}}
+                    if req.reasoning_effort
+                    else {}
+                ),
             )
         except Exception as exc:  # noqa: BLE001
             return map_anthropic_error(req, exc)
         if getattr(resp, "stop_reason", None) == "refusal":
-            return failure(req.job, FailureType.refusal, "refusal stop_reason")
+            details = getattr(resp, "stop_details", None)
+            category = getattr(details, "category", None) or "unspecified"
+            return failure(req.job, FailureType.refusal, f"refusal stop_reason category={category}")
         raw = "".join(getattr(b, "text", "") for b in resp.content)
         m = re.search(r"\{.*\}", raw, re.S)
         if not m:

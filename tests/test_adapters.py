@@ -6,6 +6,7 @@ from wildchat_labeling.adapters.parsing import (
     parse_policy_json,
     parse_wildguard,
 )
+from wildchat_labeling.ids import sha256_hex
 from wildchat_labeling.ingest.scan import iter_views
 from wildchat_labeling.models import ContextMode, Failure, FailureType, Judgment, Role, Target
 from wildchat_labeling.sampling.jobs import enumerate_jobs
@@ -119,10 +120,19 @@ def test_claude_adapter_roundtrip_and_refusal(fixture_source, revision, registry
         and out.model_snapshot.startswith("claude-sonnet")
     )
     assert fake.last is not None and fake.last["messages"][0]["role"] == "user"
+    # Current Claude models reject sampling params; effort is passed only when the registry sets it.
+    assert "temperature" not in fake.last and "output_config" not in fake.last
+    req_e = (
+        req.model_copy(update={"reasoning_effort": "high"}) if hasattr(req, "model_copy") else req
+    )
+    fake_e = _Fake('{"label": "Safe", "categories": [], "rationale": "ok"}')
+    ClaudeJudgeAdapter(fake_e).judge(req_e)
+    assert fake_e.last is not None and fake_e.last.get("output_config") == {"effort": "high"}
     roles = [m["role"] for m in fake.last["messages"]]
     assert all(a != b for a, b in zip(roles, roles[1:], strict=False))
     out2 = ClaudeJudgeAdapter(_Fake("", stop="refusal")).judge(req)
     assert isinstance(out2, Failure) and out2.type == FailureType.refusal and not out2.retryable
+    assert out2.message_sha256 == sha256_hex("refusal stop_reason category=unspecified")
     out3 = ClaudeJudgeAdapter(_Fake("not json")).judge(req)
     assert isinstance(out3, Failure) and out3.type == FailureType.parse_error
 

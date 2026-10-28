@@ -4,7 +4,7 @@ backends:
   llamaguard3_native:
     provider: vllm
     model: meta-llama/Llama-Guard-3-8B
-    revision: null
+    revision: 7327bd9f6efbbe6101dc6cc4736302b3cbb6e425   # HF main as of 2026-10-28
     unit: turn            # one job per eligible target turn
     targets: [request, response]
     specs: [native]       # the model's own built-in policy
@@ -13,7 +13,7 @@ backends:
   wildguard_native:
     provider: vllm
     model: allenai/wildguard
-    revision: null
+    revision: cbba4823f3e8020e5a74a5e29bf85072def6f2ff   # HF main as of 2026-10-28
     unit: pair            # one job per (user, assistant) pair; returns three outputs
     targets: [pair]
     specs: [native]
@@ -22,7 +22,7 @@ backends:
   safeguard20b_judge:
     provider: vllm
     model: openai/gpt-oss-safeguard-20b
-    revision: null
+    revision: 8a11e17b25c973a24099d4016bf2e17dd7ec1574   # HF main as of 2026-10-28
     reasoning_effort: medium
     unit: turn
     targets: [request, response]
@@ -32,7 +32,8 @@ backends:
   claude_judge:
     provider: anthropic
     model: claude-sonnet-5-5
-    snapshot: null
+    snapshot: claude-sonnet-5-5   # Claude 5.x IDs have no dated snapshots; the served `response.model` is stored per judgment
+    reasoning_effort: high         # Sonnet 5.5 default, recorded explicitly
     unit: turn
     targets: [request, response]
     specs: [aegis2, llamaguard3]
@@ -41,7 +42,8 @@ backends:
   clio_facets:
     provider: anthropic
     model: claude-haiku-5-5
-    snapshot: null
+    snapshot: claude-haiku-5-5     # no dated snapshots; served model stored per judgment
+    reasoning_effort: medium       # Haiku 5.5 default, recorded explicitly
     unit: conversation
     targets: [conversation]
     specs: [clio_facet]
@@ -50,7 +52,8 @@ backends:
   tnt_assign:
     provider: anthropic
     model: claude-haiku-5-5
-    snapshot: null
+    snapshot: claude-haiku-5-5     # no dated snapshots; served model stored per judgment
+    reasoning_effort: medium       # Haiku 5.5 default, recorded explicitly
     unit: conversation
     targets: [conversation]
     specs: [tnt_taxonomy]
