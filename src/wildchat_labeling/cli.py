@@ -223,8 +223,22 @@ def run(
     registry = load_registry(registry_cfg)
     specs = load_specs(REPO / "policies")
     if not (fixtures and skip_preflight):
+        vllm_models = None
+        if vllm_url and not (fixtures or mock_backends):
+            from .adapters.vllm import VllmClient
+
+            try:
+                vllm_models = VllmClient(vllm_url, timeout_s=10).models()
+            except Exception:  # noqa: BLE001  (preflight reports it as a failed check)
+                vllm_models = None
         checks = run_preflight(
-            manifest, registry, specs, source, manifests_root, fixtures or mock_backends
+            manifest,
+            registry,
+            specs,
+            source,
+            manifests_root,
+            fixtures or mock_backends,
+            vllm_models,
         )
         if not all_ok(checks):
             for c in checks:
