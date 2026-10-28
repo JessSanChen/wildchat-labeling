@@ -1,0 +1,41 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+configs/local*.yaml
+
+# Data: nothing real is ever committed. Only synthetic fixtures are allowed.
+data/
+restricted/
+runs/
+manifests/
+reviews/
+*.parquet
+*.arrow
+*.duckdb
+*.sqlite
+*.sqlite3
+*.db
+*.jsonl
+!fixtures/synthetic/**
+
+# Notebooks with outputs are not allowed; keep notebooks out entirely
+*.ipynb
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
