@@ -36,7 +36,7 @@ def test_parse_policy_json_validates_against_spec(specs):
     assert parse_policy_json("no json here", lg) is None
     ae = specs["aegis2"]
     v = parse_policy_json('{"label": "Needs Caution", "categories": ["other"]}', ae)
-    assert v and v.label == "Needs Caution" and v.categories == ["Other"]
+    assert v and v.label == "Needs Caution" and v.categories == ["S14: Other"]
 
 
 def test_build_messages_respects_target_boundary(fixture_source, revision, registry):

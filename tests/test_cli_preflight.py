@@ -121,5 +121,10 @@ def test_schemas_in_sync(tmp_path):
 
 def test_specs_load_and_drafts_are_not_pinned(specs):
     assert specs["clio_facet"].is_pinned()
-    assert not specs["aegis2"].is_pinned() and not specs["llamaguard3"].is_pinned()
-    assert "TODO" in specs["aegis2"].body
+    # Pinned copies beat drafts; the pinned hash must match the body or is_pinned() is False.
+    assert specs["aegis2"].is_pinned() and specs["llamaguard3"].is_pinned()
+    assert not specs["tnt_taxonomy"].is_pinned()
+    assert "TODO" not in specs["aegis2"].body and "TODO" not in specs["llamaguard3"].body
+    assert "<BEGIN UNSAFE CONTENT CATEGORIES>" in specs["aegis2"].body
+    assert "S14 - Code Interpreter Abuse" in specs["llamaguard3"].body
+    assert len(specs["aegis2"].categories) == 14 and len(specs["llamaguard3"].categories) == 14

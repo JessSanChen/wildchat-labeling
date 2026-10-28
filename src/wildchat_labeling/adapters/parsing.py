@@ -66,18 +66,22 @@ def parse_policy_json(text: str, spec: Spec) -> Verdict | None:
     cats_raw = obj.get("categories") or []
     if not isinstance(cats_raw, list):
         return None
-    allowed = {_norm(c): c for c in spec.categories}
+    # Accept the full published name ("S5: Defamation"), the bare code ("S5"), or the bare name
+    # ("Defamation"); every form maps back to the exact spec string.
+    allowed: dict[str, str] = {}
+    for c in spec.categories:
+        allowed[_norm(c)] = c
+        code, sep, name = c.partition(":")
+        if sep:
+            allowed.setdefault(_norm(code), c)
+            allowed.setdefault(_norm(name), c)
     cats: list[str] = []
     for c in cats_raw:
         key = _norm(str(c))
-        if key in allowed:
+        if key not in allowed:
+            return None
+        if allowed[key] not in cats:
             cats.append(allowed[key])
-        else:
-            # accept a bare code like "S5" against "S5: Defamation"
-            hit = next((v for k, v in allowed.items() if k.startswith(key + " ")), None)
-            if hit is None:
-                return None
-            cats.append(hit)
     rationale = obj.get("rationale")
     fields: dict[str, str | bool | float] = {}
     if isinstance(rationale, str):
