@@ -87,6 +87,10 @@ def write_manifests(
         summary[f"{split.value}_population"] = r.seen
         summary[f"{split.value}_sampled"] = len(r.items)
     (root / cfg.sample_version / "summary.json").write_text(json.dumps(summary, indent=2))
+    # Full design incl. the salt, so splits are reproducible. Lives with the manifests, never in the repo.
+    (root / cfg.sample_version / "sampling_config.json").write_text(
+        json.dumps(cfg.model_dump(mode="json"), indent=2)
+    )
     return summary
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import typer
 
-from .config import load_registry, load_run_manifest, load_sampling
+from .config import load_registry, load_run_manifest, load_sampling, salt_is_placeholder
 from .ingest.scan import iter_views, load_views_by_key
 from .models import ALL_MODELS, FailureType, Split
 from .preflight import all_ok, run_preflight
@@ -67,6 +67,12 @@ def plan(
     _log()
     source, manifests_root, _, revision = _roots(fixtures, data_root)
     cfg = load_sampling(sampling_cfg)
+    if not fixtures and salt_is_placeholder(cfg):
+        typer.echo(
+            "refusing to plan on real data with the placeholder family salt; set WC_FAMILY_SALT",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     if fixtures:
         cfg = cfg.model_copy(
             update={"counts": {Split.smoke: 10, Split.survey: 60, Split.confirmation: 30}}
