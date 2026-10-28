@@ -31,7 +31,9 @@ input_tokens(backend) = n_specs × transcript_tokens + n_jobs × P
 
 Output tokens per judgment are small (a label, category list, and a short rationale; tens to low hundreds of tokens), except gpt-oss-safeguard at `medium` reasoning, where hidden reasoning tokens can be several hundred per job and are billed/timed like output on a self-hosted server only as GPU time.
 
-`plan` computes the exact `transcript_tokens` sum from `token_counter` and reports the distribution, the share of prefixes above each candidate context limit, and the implied overlength-handling cases. **Do not pick an overlength rule until this distribution exists.**
+**Measured 28 Oct 2026:** in the pinned revision `token_counter` is null on about half of all utterances (3,016 of 6,032 in the first row group of shard 0). Summing nulls as zero underestimated prompts by 2x or more and let prompts of 35k–114k characters past the overlength pre-check in the first smoke run. Missing counts are now estimated at 3.5 characters per token (the measured median on rows that carry a count is 3.85) and flagged `token_count_estimated`; treat token totals as estimates with that caveat.
+
+`plan` computes the `transcript_tokens` sum from `token_counter` (estimated where null) and reports the distribution, the share of prefixes above each candidate context limit, and the implied overlength-handling cases. **Do not pick an overlength rule until this distribution exists.**
 
 ## 3. Prices and quotas
 

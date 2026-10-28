@@ -92,7 +92,7 @@ No unattended agent should rewrite prompts, alter policies, inspect confirmation
 
 ## 6. Completion, alerts, and failure tests
 
-Monitor job counts, model/provider, schema-failure rate, rate limits, input/output tokens, spend, disk space, last successful checkpoint, and heartbeat. No transcript excerpts or credentials in progress logs, Slack/email, or exceptions. Underlying raw API errors may contain inputs; sanitize before ordinary logging and keep necessary forensic payloads restricted.
+Monitor job counts, model/provider, schema-failure rate, rate limits, input/output tokens, spend, disk space, last successful checkpoint, and heartbeat. No transcript excerpts or credentials in progress logs, Slack/email, or exceptions. Underlying raw API errors may contain inputs; sanitize before ordinary logging and keep necessary forensic payloads restricted. Implemented: the ledger stores only a hash of a failure message; the raw provider text is written to `<run_dir>/forensic/<job>.<type>.<hash12>.txt` on the Pod (and synced to S3 with the run directory), never to stdout or the ledger. Refusals record only the provider's category string.
 
 Use finite per-run caps on requests/retries/tokens and unexpected-output circuit breakers even with abundant credits. These protect against bugs, not impose a new scientific scarcity constraint. AWS budget alerts are not immediate spending caps. [O10]
 
