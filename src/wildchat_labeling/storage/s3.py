@@ -41,8 +41,10 @@ class S3Sync:
             os.environ.get(AWS_BIN_ENV, "aws"),
         )
 
-    def uri(self, subpath: str) -> str:
-        return f"s3://{self.bucket}/{self.prefix}/{subpath.strip('/')}/"
+    def uri(self, subpath: str = "") -> str:
+        sub = subpath.strip("/")
+        tail = f"{sub}/" if sub else ""
+        return f"s3://{self.bucket}/{self.prefix}/{tail}"
 
     def _run(self, args: list[str], timeout: int) -> SyncResult:
         t0 = time.monotonic()

@@ -150,3 +150,19 @@ def test_retry_bounds(tmp_path, fixture_source, revision, registry, specs):
         "SELECT MAX(attempts) FROM jobs WHERE backend='llamaguard3_native' AND status='failed_terminal'"
     ).fetchone()[0]
     assert attempts == 3
+
+
+def test_failure_detail_goes_to_forensic_sink_not_ledger(
+    tmp_path, fixture_source, revision, registry, specs
+):
+    import json
+
+    from wildchat_labeling.adapters.base import failure
+    from wildchat_labeling.models import FailureType
+
+    v = next(iter(iter_views(fixture_source, revision)))
+    j = enumerate_jobs(v, "claude_judge", registry["claude_judge"], "r")[0]
+    f = failure(j, FailureType.provider_error, "SECRET-PAYLOAD body", 400)
+    assert f.detail == "SECRET-PAYLOAD body"
+    assert "SECRET" not in f.model_dump_json() and "SECRET" not in json.dumps(f.model_dump())
+    assert "SECRET" not in repr(f)

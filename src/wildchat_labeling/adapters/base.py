@@ -70,6 +70,7 @@ def failure(job: Job, ftype: FailureType, message: str, http_status: int | None 
         retryable=ftype in RETRYABLE,
         message_sha256=sha256_hex(message),
         http_status=http_status,
+        detail=message,
     )
 
 

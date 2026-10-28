@@ -138,6 +138,7 @@ class Runner:
                         self._out_total += res.output_tokens or 0
                     else:
                         self.ledger.mark_failure(res, caps.max_attempts_per_job, started)
+                        self._forensic(res)
                     processed += 1
                     since_ckpt += 1
                 if since_ckpt >= self.manifest.checkpoint_every:
@@ -148,6 +149,17 @@ class Runner:
         self.ledger.event(run_id, "stop", f"processed={processed} halted={self.halted}")
         log.info("processed %d jobs; halted=%s", processed, self.halted)
         return self.halted
+
+    def _forensic(self, res: Failure) -> None:
+        """Restricted sink for raw provider failure text (may contain inputs). One file per
+        failure, keyed by job and message hash; never printed, never put in the ledger."""
+        if not res.detail:
+            return
+        d = self.run_dir / "forensic"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"{res.job_id}.{res.type.value}.{res.message_sha256[:12]}.txt"
+        if not f.exists():
+            f.write_text(f"http_status={res.http_status}\n{res.detail}\n")
 
     def checkpoint(self) -> None:
         n = self.ledger.export_new_outputs(self.run_dir / "outputs")

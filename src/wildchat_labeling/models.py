@@ -173,6 +173,9 @@ class Failure(BaseModel):
     retryable: bool
     message_sha256: str  # hash only; the message may contain inputs
     http_status: int | None = None
+    # The raw provider message, kept in memory only: excluded from every dump, never logged,
+    # written by the runner to the restricted forensic sink under the run directory.
+    detail: str | None = Field(default=None, exclude=True, repr=False)
 
 
 class RunCaps(BaseModel):

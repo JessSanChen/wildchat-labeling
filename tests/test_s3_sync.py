@@ -39,6 +39,7 @@ def test_from_env(monkeypatch):
     monkeypatch.setenv(BUCKET_ENV, "bkt")
     s = S3Sync.from_env()
     assert s is not None and s.uri("manifests/v1") == "s3://bkt/wildchat/manifests/v1/"
+    assert s.uri("") == "s3://bkt/wildchat/"  # no double slash: `aws s3 ls` returns 1 on it
 
 
 def test_runner_checkpoint_records_upload_error(
