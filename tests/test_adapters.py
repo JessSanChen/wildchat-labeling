@@ -158,3 +158,27 @@ def test_vllm_client_accepts_base_url_with_or_without_v1():
 
     assert VllmClient("http://h:8000/v1").base_url == "http://h:8000"
     assert VllmClient("http://h:8000/").base_url == "http://h:8000"
+
+
+def test_vllm_400_variants_map_to_overlength(fixture_source, revision, registry):
+    import httpx
+
+    from wildchat_labeling.adapters.vllm import map_http_error
+
+    v = next(iter(iter_views(fixture_source, revision)))
+    j = enumerate_jobs(v, "safeguard20b_judge", registry["safeguard20b_judge"], "r")[0]
+    req = JudgeRequest(job=j, messages=[], target_role="user", spec=None, model="m")
+
+    def err(text, code=400):
+        resp = httpx.Response(
+            code, text=text, request=httpx.Request("POST", "http://x/v1/chat/completions")
+        )
+        return httpx.HTTPStatusError("e", request=resp.request, response=resp)
+
+    a = map_http_error(
+        req, err('{"message":"This model\'s maximum context length is 16384 tokens..."}')
+    )
+    b = map_http_error(req, err('{"message":"max_tokens must be at least 1, got -812."}'))
+    c = map_http_error(req, err('{"message":"unknown field foo"}'))
+    assert a.type == FailureType.overlength and b.type == FailureType.overlength
+    assert c.type == FailureType.provider_error and c.retryable

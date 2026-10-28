@@ -42,6 +42,16 @@ class VllmClient:
         return [m["id"] for m in r.json().get("data", [])]
 
 
+# vLLM phrases a too-long prompt two ways: the explicit context-length message, and, when it clamps
+# max_tokens to the remaining window and that goes negative, "max_tokens must be at least 1, got -N".
+OVERLENGTH_MARKERS = ("context length", "max_tokens must be at least")
+
+
+def _is_overlength_body(body: str) -> bool:
+    b = body.lower()
+    return any(m in b for m in OVERLENGTH_MARKERS)
+
+
 def map_http_error(req: JudgeRequest, exc: Exception) -> Failure:
     if isinstance(exc, httpx.TimeoutException):
         return failure(req.job, FailureType.timeout, str(exc))
@@ -52,7 +62,7 @@ def map_http_error(req: JudgeRequest, exc: Exception) -> Failure:
             return failure(req.job, FailureType.rate_limit, body, code)
         if code in (401, 403):
             return failure(req.job, FailureType.auth_error, body, code)
-        if code == 400 and "context length" in body.lower():
+        if code == 400 and _is_overlength_body(body):
             return failure(req.job, FailureType.overlength, body, code)
         if code >= 500:
             return failure(req.job, FailureType.provider_error, body, code)
