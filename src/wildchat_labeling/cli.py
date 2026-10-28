@@ -17,6 +17,7 @@ from .preflight import all_ok, run_preflight
 from .sampling.jobs import enumerate_jobs, summarize
 from .sampling.plan import existing_summary, read_manifest, sample, write_manifests
 from .specs.loader import load_specs, pin_spec
+from .storage.s3 import S3Sync
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 REPO = Path(__file__).resolve().parents[2]
@@ -245,7 +246,9 @@ def run(
         else None
     )
     adapters = _build_adapters(registry, manifest.backends, mock_backends, vllm_url, mock_failures)
-    runner = Runner(ledger, manifest, registry, adapters, views, specs, run_dir)
+    runner = Runner(
+        ledger, manifest, registry, adapters, views, specs, run_dir, sync=S3Sync.from_env()
+    )
     halted = runner.run(manifest.backends, max_jobs=max_jobs)
     typer.echo(
         json.dumps(

@@ -10,6 +10,7 @@ from pathlib import Path
 from .models import BackendConfig, RunManifest, Split
 from .sampling.plan import LOCK_FILE, manifest_dir
 from .specs.loader import Spec
+from .storage.s3 import S3Sync
 
 REAL_SHARD_COUNT = 127
 REAL_REVISION = "462d2dc4d4189436bc0d54313b4fd925f1fe93eb"
@@ -107,6 +108,19 @@ def run_preflight(
                     )
 
     if not fixtures:
+        sync = S3Sync.from_env()
+        if sync is None:
+            needed = manifest.split == Split.survey
+            checks.append(
+                Check(
+                    "S3 backup configured ($WC_S3_BUCKET)",
+                    not needed,
+                    "required before the unattended survey; optional for smoke",
+                )
+            )
+        else:
+            res = sync.probe()
+            checks.append(Check("S3 bucket reachable", res.ok, f"rc={res.returncode}"))
         free_gb = shutil.disk_usage(manifests_root.anchor or "/").free / 1e9
         checks.append(Check("free disk >= 20 GB", free_gb >= 20, f"{free_gb:.1f} GB"))
         for var in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):

@@ -14,6 +14,7 @@ from pathlib import Path
 from .adapters.base import Adapter, JudgeRequest, build_messages, failure, target_role
 from .models import BackendConfig, ConversationView, Failure, FailureType, Judgment, RunManifest
 from .specs.loader import Spec
+from .storage.s3 import S3Sync
 
 log = logging.getLogger("wildchat_labeling.run")  # counts and ids only; never text
 
@@ -28,6 +29,7 @@ class Runner:
         views: dict[str, ConversationView],
         specs: dict[str, Spec],
         run_dir: Path,
+        sync: S3Sync | None = None,
     ) -> None:
         self.ledger = ledger
         self.manifest = manifest
@@ -36,6 +38,8 @@ class Runner:
         self.views = views
         self.specs = specs
         self.run_dir = run_dir
+        self.sync = sync
+        self.upload_failures = 0
         self.stop = False
         self.halted: dict[str, str] = {}
         self._in_total = 0
@@ -150,3 +154,12 @@ class Runner:
         self.ledger.backup(self.run_dir / "ledger-backup.sqlite")
         if n:
             log.info("checkpoint: exported %d judgments", n)
+        if self.sync is not None:
+            # Off-Pod copy of everything in the run dir. A failure is recorded, not fatal: the
+            # artifacts are on local disk and the next checkpoint retries.
+            res = self.sync.sync_dir(self.run_dir, f"runs/{self.manifest.run_id}")
+            if not res.ok:
+                self.upload_failures += 1
+                self.ledger.event(
+                    self.manifest.run_id, FailureType.upload_error.value, f"rc={res.returncode}"
+                )
