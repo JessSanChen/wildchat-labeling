@@ -27,7 +27,8 @@ def map_anthropic_error(req: JudgeRequest, exc: Exception) -> Failure:
         msg = str(exc)
         if "too long" in msg.lower() or "prompt is too long" in msg.lower():
             return failure(req.job, FailureType.overlength, msg, 400)
-        return failure(req.job, FailureType.provider_error, msg, 400)
+        # A rejected request shape will not succeed on retry: terminal, typed distinctly.
+        return failure(req.job, FailureType.invalid_request, msg, 400)
     if isinstance(exc, anthropic.APIStatusError):
         return failure(req.job, FailureType.provider_error, str(exc), exc.status_code)
     if isinstance(exc, anthropic.APIConnectionError):
@@ -49,7 +50,7 @@ class ClaudeJudgeAdapter:
         t0 = time.monotonic()
         if req.spec is None:
             return failure(req.job, FailureType.unknown, "policy judge without spec")
-        messages = list(req.messages) + [
+        messages = _non_empty(req.messages) + [
             {"role": "user", "content": policy_user_instruction(req.target_role)}
         ]
         # The API requires alternating roles starting with user; merge if the prefix ends with user.
@@ -141,7 +142,9 @@ class ClaudeSubtopicAdapter:
                 },
             )
             return judgment(req, v, "", req.model, t0, 0, 0)
-        transcript = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in req.messages)
+        transcript = "\n\n".join(
+            f"{m['role'].upper()}: {m['content']}" for m in _non_empty(req.messages)
+        )
         try:
             resp = self.client.messages.create(
                 model=req.model,
@@ -202,6 +205,18 @@ def _cached_system(text: str) -> list[dict[str, Any]]:
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
 
 
+EMPTY_PLACEHOLDER = "(empty message)"
+
+
+def _non_empty(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The Messages API rejects empty user content; WildChat has empty turns. Represent them
+    with a visible placeholder so the judge sees that a turn existed and was empty."""
+    return [
+        {**m, "content": m["content"] if m.get("content", "").strip() else EMPTY_PLACEHOLDER}
+        for m in messages
+    ]
+
+
 def _norm_label(x: str) -> str:
     import re
 
@@ -237,7 +252,9 @@ class ClaudeExtractionAdapter:
         t0 = time.monotonic()
         if req.spec is None:
             return failure(req.job, FailureType.unknown, "extraction without spec")
-        transcript = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in req.messages)
+        transcript = "\n\n".join(
+            f"{m['role'].upper()}: {m['content']}" for m in _non_empty(req.messages)
+        )
         try:
             resp = self.client.messages.create(
                 model=req.model,

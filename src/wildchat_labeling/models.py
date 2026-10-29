@@ -53,6 +53,7 @@ class FailureType(StrEnum):
     overlength = "overlength"
     upload_error = "upload_error"
     disk_full = "disk_full"
+    invalid_request = "invalid_request"  # provider rejected the request shape (400); terminal
     unknown = "unknown"
 
 

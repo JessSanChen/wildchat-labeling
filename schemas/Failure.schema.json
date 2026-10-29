@@ -11,6 +11,7 @@
         "overlength",
         "upload_error",
         "disk_full",
+        "invalid_request",
         "unknown"
       ],
       "title": "FailureType",

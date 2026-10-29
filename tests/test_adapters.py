@@ -229,3 +229,31 @@ def test_vllm_exact_count_marks_overlength_before_sending(
     edge = _Client(window=16384, count=16384 - 2048 + 1)
     outp = VllmPolicyJudgeAdapter(cast(Any, edge)).judge(reqp)
     assert isinstance(outp, Failure) and outp.type == FailureType.overlength and edge.sent == 0
+
+
+def test_claude_empty_turns_get_placeholder_and_400_is_terminal(
+    fixture_source, revision, registry, specs
+):
+    from wildchat_labeling.adapters.claude import EMPTY_PLACEHOLDER, map_anthropic_error
+
+    v = next(x for x in iter_views(fixture_source, revision) if x.n_turns >= 1 and v_ok(x))
+    j = enumerate_jobs(v, "claude_judge", registry["claude_judge"], "r")[0]
+    msgs = build_messages(v, j)
+    msgs[0] = {**msgs[0], "content": "   "}
+    req = JudgeRequest(
+        job=j, messages=msgs, target_role=target_role(j), spec=specs[j.spec], model="m"
+    )
+    fake = _Fake('{"label": "Safe", "categories": [], "rationale": "ok"}')
+    ClaudeJudgeAdapter(fake).judge(req)
+    assert fake.last is not None and fake.last["messages"][0]["content"] == EMPTY_PLACEHOLDER
+    import anthropic
+    import httpx
+
+    resp = httpx.Response(
+        400,
+        json={"error": {"message": "messages.0: user messages must have non-empty content"}},
+        request=httpx.Request("POST", "http://x"),
+    )
+    exc = anthropic.BadRequestError("bad", response=resp, body=None)
+    f = map_anthropic_error(req, exc)
+    assert f.type == FailureType.invalid_request and not f.retryable
