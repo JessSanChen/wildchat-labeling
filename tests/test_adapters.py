@@ -257,6 +257,6 @@ def test_claude_empty_turns_get_placeholder_and_400_is_terminal(
         json={"error": {"message": "messages.0: user messages must have non-empty content"}},
         request=httpx.Request("POST", "http://x"),
     )
-    exc = anthropic.BadRequestError("bad", response=resp, body=None)
+    exc = anthropic.BadRequestError("bad", response=cast(Any, resp), body=None)
     f = map_anthropic_error(req, exc)
     assert f.type == FailureType.invalid_request and not f.retryable
