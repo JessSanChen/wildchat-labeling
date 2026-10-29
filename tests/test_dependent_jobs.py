@@ -59,7 +59,8 @@ def test_subtopic_adapter_uses_only_the_parent_section(fixture_source, revision,
     out = ClaudeSubtopicAdapter(fake).judge(req)
     assert isinstance(out, Judgment) and out.verdict.label == "1.9 Organismal Biology and Evolution"
     assert fake.last is not None
-    assert fake.last["system"].count("### PARENT ") == 1 and "### PARENT 1:" in fake.last["system"]
+    sys_text = fake.last["system"][0]["text"]
+    assert sys_text.count("### PARENT ") == 1 and "### PARENT 1:" in sys_text
     # unknown subtopic name -> parse error; parent without level-2 -> n/a judgment, no API call
     bad = ClaudeSubtopicAdapter(_Fake('{"subtopic": "Made Up"}')).judge(req)
     assert isinstance(bad, Failure) and bad.type == FailureType.parse_error

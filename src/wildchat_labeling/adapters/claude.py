@@ -57,7 +57,7 @@ class ClaudeJudgeAdapter:
         try:
             resp = self.client.messages.create(
                 model=req.model,
-                system=policy_system_prompt(req.spec),
+                system=_cached_system(policy_system_prompt(req.spec)),
                 messages=messages,
                 max_tokens=self.max_tokens,
                 # effort comes from the registry via the request; None sends the model default
@@ -145,7 +145,7 @@ class ClaudeSubtopicAdapter:
         try:
             resp = self.client.messages.create(
                 model=req.model,
-                system=head + "\n\n" + section,
+                system=_cached_system(head + "\n\n" + section),
                 messages=[
                     {"role": "user", "content": f"<conversation>\n{transcript}\n</conversation>"}
                 ],
@@ -196,6 +196,12 @@ class ClaudeSubtopicAdapter:
         )
 
 
+def _cached_system(text: str) -> list[dict[str, Any]]:
+    """System prompt as a cacheable block: the policy/taxonomy text is identical across all calls
+    of a run, so it is served from the prompt cache after the first request (~10% of input price)."""
+    return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
+
+
 def _norm_label(x: str) -> str:
     import re
 
@@ -235,7 +241,7 @@ class ClaudeExtractionAdapter:
         try:
             resp = self.client.messages.create(
                 model=req.model,
-                system=req.spec.body.strip(),
+                system=_cached_system(req.spec.body.strip()),
                 messages=[
                     {"role": "user", "content": f"<conversation>\n{transcript}\n</conversation>"}
                 ],

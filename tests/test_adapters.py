@@ -122,6 +122,7 @@ def test_claude_adapter_roundtrip_and_refusal(fixture_source, revision, registry
         and out.model_snapshot.startswith("claude-sonnet")
     )
     assert fake.last is not None and fake.last["messages"][0]["role"] == "user"
+    assert fake.last["system"][0]["cache_control"] == {"type": "ephemeral"}  # policy text cached
     # Current Claude models reject sampling params; effort is passed only when the registry sets it.
     assert "temperature" not in fake.last and "output_config" not in fake.last
     req_e = (
