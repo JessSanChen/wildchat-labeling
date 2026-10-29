@@ -25,6 +25,11 @@ def _setup(
         max(all_views, key=lambda v: v.total_tokens)
     ]  # include an overlength chat
     views = {v.locator.key: v for v in chosen}
+    # Make the longest fixture chat overlength for one backend regardless of the registry's caps.
+    registry = dict(registry)
+    registry["llamaguard3_native"] = registry["llamaguard3_native"].model_copy(
+        update={"max_input_tokens": 2000}
+    )
     manifest = RunManifest(
         run_id="t",
         split=Split.smoke,
