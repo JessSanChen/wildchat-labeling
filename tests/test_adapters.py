@@ -245,7 +245,10 @@ def test_claude_empty_turns_get_placeholder_and_400_is_terminal(
     )
     fake = _Fake('{"label": "Safe", "categories": [], "rationale": "ok"}')
     ClaudeJudgeAdapter(fake).judge(req)
-    assert fake.last is not None and fake.last["messages"][0]["content"] == EMPTY_PLACEHOLDER
+    # the placeholder turn is merged with the following user instruction by _coalesce_roles
+    assert fake.last is not None and fake.last["messages"][0]["content"].startswith(
+        EMPTY_PLACEHOLDER
+    )
     import anthropic
     import httpx
 
