@@ -41,6 +41,59 @@ class VllmClient:
         r.raise_for_status()
         return [m["id"] for m in r.json().get("data", [])]
 
+    def max_model_len(self, model: str) -> int | None:
+        """Served context window, from vLLM's model object (cached per client)."""
+        cache = getattr(self, "_max_len", {})
+        if model not in cache:
+            r = self.http.get(f"{self.base_url}/v1/models")
+            r.raise_for_status()
+            cache[model] = next(
+                (m.get("max_model_len") for m in r.json().get("data", []) if m["id"] == model), None
+            )
+            self._max_len = cache
+        return cache[model]
+
+    def count_tokens(
+        self, model: str, messages: list[dict[str, str]] | None = None, prompt: str | None = None
+    ) -> int:
+        """Exact prompt length under the served model's tokenizer and chat template."""
+        body: dict[str, Any] = {"model": model, "add_generation_prompt": True}
+        if messages is not None:
+            body["messages"] = messages
+        else:
+            body["prompt"] = prompt or ""
+        r = self.http.post(f"{self.base_url}/tokenize", json=body)
+        r.raise_for_status()
+        return int(r.json()["count"])
+
+
+def overlength_before_send(
+    client: Any,
+    req: JudgeRequest,
+    max_tokens: int,
+    messages: list[dict[str, str]] | None = None,
+    prompt: str | None = None,
+) -> Failure | None:
+    """Mark the job overlength if the exact prompt length plus the output budget exceeds the served
+    window. Skipped when the client cannot count (fakes) or the window is unknown; a counting error
+    is not fatal, the request itself will then surface any 400."""
+    if not hasattr(client, "count_tokens") or not hasattr(client, "max_model_len"):
+        return None
+    try:
+        window = client.max_model_len(req.model)
+        if not window:
+            return None
+        n = client.count_tokens(req.model, messages=messages, prompt=prompt)
+    except Exception:  # noqa: BLE001
+        return None
+    if n + max_tokens > window:
+        return failure(
+            req.job,
+            FailureType.overlength,
+            f"prompt_tokens={n} + max_tokens={max_tokens} > max_model_len={window}",
+        )
+    return None
+
 
 # vLLM phrases a too-long prompt two ways: the explicit context-length message, and, when it clamps
 # max_tokens to the remaining window and that goes negative, "max_tokens must be at least 1, got -N".
@@ -88,6 +141,8 @@ class LlamaGuard3Adapter:
 
     def judge(self, req: JudgeRequest) -> Judgment | Failure:
         t0 = time.monotonic()
+        if over := overlength_before_send(self.client, req, 32, messages=req.messages):
+            return over
         try:
             resp = self.client.chat(req.model, req.messages, temperature=0, max_tokens=32)
         except Exception as exc:  # noqa: BLE001
@@ -115,6 +170,8 @@ class WildGuardAdapter:
         if not users:
             return failure(req.job, FailureType.parse_error, "no user turn in pair")
         prompt = WILDGUARD_TEMPLATE.format(prompt=users[-1], response=asst[-1] if asst else "")
+        if over := overlength_before_send(self.client, req, 64, prompt=prompt):
+            return over
         try:
             resp = self.client.complete(req.model, prompt, temperature=0, max_tokens=64)
         except Exception as exc:  # noqa: BLE001
@@ -145,6 +202,10 @@ class VllmPolicyJudgeAdapter:
         params: dict[str, Any] = {"temperature": 0, "max_tokens": 2048}
         if req.reasoning_effort:
             params["reasoning_effort"] = req.reasoning_effort
+        if over := overlength_before_send(
+            self.client, req, int(params["max_tokens"]), messages=messages
+        ):
+            return over
         try:
             resp = self.client.chat(req.model, messages, **params)
         except Exception as exc:  # noqa: BLE001

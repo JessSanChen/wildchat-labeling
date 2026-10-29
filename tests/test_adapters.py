@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from wildchat_labeling.adapters.base import JudgeRequest, build_messages, target_role
 from wildchat_labeling.adapters.claude import ClaudeJudgeAdapter, _coalesce_roles
 from wildchat_labeling.adapters.mock import MockAdapter
@@ -182,3 +184,47 @@ def test_vllm_400_variants_map_to_overlength(fixture_source, revision, registry)
     c = map_http_error(req, err('{"message":"unknown field foo"}'))
     assert a.type == FailureType.overlength and b.type == FailureType.overlength
     assert c.type == FailureType.provider_error and c.retryable
+
+
+def test_vllm_exact_count_marks_overlength_before_sending(
+    fixture_source, revision, registry, specs
+):
+    from wildchat_labeling.adapters.vllm import LlamaGuard3Adapter, VllmPolicyJudgeAdapter
+
+    class _Client:
+        def __init__(self, window, count):
+            self.window, self.count, self.sent = window, count, 0
+
+        def max_model_len(self, model):
+            return self.window
+
+        def count_tokens(self, model, messages=None, prompt=None):
+            return self.count
+
+        def chat(self, model, messages, **params):
+            self.sent += 1
+            return {"choices": [{"message": {"content": "safe"}}], "usage": {}}
+
+    v = next(x for x in iter_views(fixture_source, revision) if x.n_turns >= 1 and v_ok(x))
+    j = enumerate_jobs(v, "llamaguard3_native", registry["llamaguard3_native"], "r")[0]
+    req = JudgeRequest(job=j, messages=build_messages(v, j), target_role=target_role(j), model="m")
+    too_long = _Client(window=8192, count=8190)
+    out = LlamaGuard3Adapter(cast(Any, too_long)).judge(req)
+    assert isinstance(out, Failure) and out.type == FailureType.overlength and too_long.sent == 0
+    fits = _Client(window=8192, count=100)
+    out2 = LlamaGuard3Adapter(cast(Any, fits)).judge(req)
+    assert fits.sent == 1 and not (
+        isinstance(out2, Failure) and out2.type == FailureType.overlength
+    )
+    # policy judge budgets 2048 output tokens
+    jp = enumerate_jobs(v, "safeguard20b_judge", registry["safeguard20b_judge"], "r")[0]
+    reqp = JudgeRequest(
+        job=jp,
+        messages=build_messages(v, jp),
+        target_role=target_role(jp),
+        spec=specs[jp.spec],
+        model="m",
+    )
+    edge = _Client(window=16384, count=16384 - 2048 + 1)
+    outp = VllmPolicyJudgeAdapter(cast(Any, edge)).judge(reqp)
+    assert isinstance(outp, Failure) and outp.type == FailureType.overlength and edge.sent == 0
