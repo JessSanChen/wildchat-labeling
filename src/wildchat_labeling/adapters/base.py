@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,8 @@ class JudgeRequest(BaseModel):
     spec: Spec | None = None
     model: str
     reasoning_effort: str | None = None
+    # Verdict fields of the `depends_on` backend's output for this conversation, if any.
+    prior_fields: dict[str, Any] | None = None
 
 
 class Adapter(Protocol):

@@ -90,6 +90,18 @@
       ],
       "default": null,
       "title": "Reasoning Effort"
+    },
+    "depends_on": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Depends On"
     }
   },
   "required": [

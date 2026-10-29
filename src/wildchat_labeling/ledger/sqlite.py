@@ -7,6 +7,7 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -93,11 +94,33 @@ class Ledger:
             )
             cur = self.conn.execute(
                 "UPDATE jobs SET status='pending', claimed_at=NULL, updated_at=? "
-                "WHERE run_id=? AND status='claimed'",
+                "WHERE run_id=? AND status IN ('claimed', 'blocked')",
                 (_now(), run_id),
             )
             self.conn.execute("COMMIT")
         return cur.rowcount
+
+    def mark_blocked(self, job_id: str) -> None:
+        """A dependency is not satisfied yet; the job is retried on the next run/resume."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE jobs SET status='blocked', claimed_at=NULL, updated_at=? WHERE job_id=?",
+                (_now(), job_id),
+            )
+
+    def prior_fields(self, run_id: str, backend: str, locator_key: str) -> dict[str, Any] | None:
+        """Verdict fields of a succeeded conversation-level output of `backend` for this conversation."""
+        r = self.conn.execute(
+            "SELECT o.judgment_json FROM outputs o JOIN jobs j USING(job_id) "
+            "WHERE j.run_id=? AND j.backend=? AND j.locator_key=? LIMIT 1",
+            (run_id, backend, locator_key),
+        ).fetchone()
+        if r is None:
+            return None
+        v = json.loads(r[0]).get("verdict") or {}
+        fields = dict(v.get("fields") or {})
+        fields.setdefault("label", v.get("label"))
+        return fields
 
     def claim(self, run_id: str, backend: str, limit: int) -> list[Job]:
         with self.conn:

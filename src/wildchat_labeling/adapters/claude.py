@@ -83,6 +83,119 @@ class ClaudeJudgeAdapter:
         return judgment(req, v, raw, getattr(resp, "model", req.model), t0, in_t, out_t)
 
 
+class ClaudeSubtopicAdapter:
+    """Level-2 assignment conditioned on a prior level-1 output (`prior_fields["topic_index"]`). The
+    spec body holds one `### PARENT <i>: <name>` section per parent; the judge sees the instruction
+    header plus that one section. Parents without a section get label "n/a"."""
+
+    key = "aqa_subtopic"
+    SECTION = "### PARENT "
+
+    def __init__(self, client: Any, max_tokens: int = 512) -> None:
+        self.client = client
+        self.max_tokens = max_tokens
+
+    @classmethod
+    def split_spec(cls, body: str) -> tuple[str, dict[int, str]]:
+        head, _, rest = body.partition(cls.SECTION)
+        sections: dict[int, str] = {}
+        for chunk in rest.split(cls.SECTION) if rest else []:
+            idx = int(chunk.split(":", 1)[0].strip())
+            sections[idx] = cls.SECTION + chunk.strip() + "\n"
+        return head.strip(), sections
+
+    @staticmethod
+    def section_labels(section: str) -> dict[str, tuple[int, str]]:
+        import re
+
+        out: dict[str, tuple[int, str]] = {}
+        for line in section.splitlines()[1:]:
+            m = re.match(r"(\d+)\. (.+?): ", line)
+            if m:
+                out[_norm_label(m.group(2))] = (int(m.group(1)), m.group(2))
+                out[m.group(1)] = (int(m.group(1)), m.group(2))
+        return out
+
+    def judge(self, req: JudgeRequest) -> Judgment | Failure:
+        import json
+        import re
+
+        t0 = time.monotonic()
+        if req.spec is None:
+            return failure(req.job, FailureType.unknown, "subtopic assignment without spec")
+        prior = req.prior_fields or {}
+        try:
+            parent = int(prior.get("topic_index"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return failure(req.job, FailureType.unknown, "prior level-1 output has no topic_index")
+        head, sections = self.split_spec(req.spec.body)
+        section = sections.get(parent)
+        parent_name = str(prior.get("topic") or prior.get("label") or "")
+        if section is None:
+            v = Verdict(
+                label="n/a",
+                fields={
+                    "parent_index": parent,
+                    "parent": parent_name,
+                    "note": "no level-2 taxonomy",
+                },
+            )
+            return judgment(req, v, "", req.model, t0, 0, 0)
+        transcript = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in req.messages)
+        try:
+            resp = self.client.messages.create(
+                model=req.model,
+                system=head + "\n\n" + section,
+                messages=[
+                    {"role": "user", "content": f"<conversation>\n{transcript}\n</conversation>"}
+                ],
+                max_tokens=self.max_tokens,
+                **(
+                    {"output_config": {"effort": req.reasoning_effort}}
+                    if req.reasoning_effort
+                    else {}
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return map_anthropic_error(req, exc)
+        if getattr(resp, "stop_reason", None) == "refusal":
+            details = getattr(resp, "stop_details", None)
+            category = getattr(details, "category", None) or "unspecified"
+            return failure(req.job, FailureType.refusal, f"refusal stop_reason category={category}")
+        raw = "".join(getattr(b, "text", "") for b in resp.content)
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            return failure(req.job, FailureType.parse_error, raw)
+        try:
+            obj = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            return failure(req.job, FailureType.parse_error, raw)
+        allowed = self.section_labels(section)
+        hit = allowed.get(_norm_label(str(obj.get("subtopic", "")))) or allowed.get(
+            str(obj.get("subtopic_index", ""))
+        )
+        if hit is None:
+            return failure(req.job, FailureType.parse_error, raw)
+        sub_idx, sub_name = hit
+        fields: dict[str, Any] = {
+            "parent_index": parent,
+            "parent": parent_name,
+            "subtopic_index": sub_idx,
+            "subtopic": sub_name,
+            "rationale": str(obj.get("rationale", ""))[:2000],
+        }
+        usage = getattr(resp, "usage", None)
+        return judgment(
+            req,
+            Verdict(label=f"{parent}.{sub_idx} {sub_name}", fields=fields),  # type: ignore[arg-type]
+            raw,
+            getattr(resp, "model", req.model),
+            t0,
+            getattr(usage, "input_tokens", None),
+            getattr(usage, "output_tokens", None),
+        )
+
+
 def _norm_label(x: str) -> str:
     import re
 

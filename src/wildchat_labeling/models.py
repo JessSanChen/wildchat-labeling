@@ -213,6 +213,9 @@ class BackendConfig(BaseModel):
     context: ContextMode
     max_input_tokens: int
     reasoning_effort: str | None = None
+    # Backend whose succeeded output for the same conversation this backend needs (e.g. the
+    # level-2 topic assignment needs the level-1 topic). Jobs without it are marked `blocked`.
+    depends_on: str | None = None
 
 
 class SamplingConfig(BaseModel):

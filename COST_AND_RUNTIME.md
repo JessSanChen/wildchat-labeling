@@ -15,7 +15,8 @@ For a conversation with `T` user turns (the source field `turn`), the starting m
 | Clio facet extraction (retrospective, whole conversation) | 1 | 1 |
 | TnT-LLM assignment | 1 | 1 |
 | aqa_topic | conversation | 1 (fixed WildChat-AQA level-1 topic) |
-| **Total** | | **11T + 3** |
+| aqa_subtopic | conversation | 1 (WildChat-AQA level-2 subtopic, conditioned on the level-1 result) |
+| **Total** | | **11T + 4** |
 
 Plus, outside the per-conversation count: TnT taxonomy generation/refinement rounds; Clio cluster descriptions (one call per cluster per seed × 3 seeds); H3 paired-subset extras (local-exchange and facet-summary variants of the same judgments on the paired subset only); and retries.
 

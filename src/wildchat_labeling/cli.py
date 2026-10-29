@@ -172,14 +172,19 @@ def _build_adapters(
         elif cfg.provider == "anthropic":
             import anthropic
 
-            from .adapters.claude import ClaudeExtractionAdapter, ClaudeJudgeAdapter
+            from .adapters.claude import (
+                ClaudeExtractionAdapter,
+                ClaudeJudgeAdapter,
+                ClaudeSubtopicAdapter,
+            )
 
             client = anthropic.Anthropic()
-            adapters[b] = (
-                ClaudeJudgeAdapter(client)
-                if cfg.unit == "turn"
-                else ClaudeExtractionAdapter(client)
-            )
+            if cfg.unit == "turn":
+                adapters[b] = ClaudeJudgeAdapter(client)
+            elif cfg.depends_on:
+                adapters[b] = ClaudeSubtopicAdapter(client)
+            else:
+                adapters[b] = ClaudeExtractionAdapter(client)
         else:
             raise typer.BadParameter(f"unknown provider {cfg.provider}")
     return adapters
@@ -278,12 +283,17 @@ def run(
         ledger, manifest, registry, adapters, views, specs, run_dir, sync=S3Sync.from_env()
     )
     halted = runner.run(manifest.backends, max_jobs=max_jobs)
+    if (run_dir / "outputs").exists():
+        from .review.summary import summarize_run as _summ
+
+        typer.echo(_summ(run_dir / "outputs"))
     typer.echo(
         json.dumps(
             {
                 "counts": ledger.counts(manifest.run_id),
                 "failures": ledger.failure_counts(manifest.run_id),
                 "halted": halted,
+                "blocked": runner.blocked,
             },
             indent=2,
         )
@@ -358,6 +368,17 @@ def pin_spec_cmd(path: Path) -> None:
 def analyze() -> None:
     """Not implemented in this phase (DuckDB report tables come after the smoke test)."""
     raise typer.Exit(code=2)
+
+
+@app.command("summarize-run")
+def summarize_run(
+    outputs: Path = typer.Option(..., "--outputs", help="a run's outputs/ dir (Parquet parts)"),
+    top: int = typer.Option(25, "--top"),
+) -> None:
+    """Counts-only summary of a run: labels, categories and short fields per backend/spec."""
+    from .review.summary import summarize_run as _summ
+
+    typer.echo(_summ(outputs, top))
 
 
 @app.command("export-review")

@@ -40,6 +40,7 @@ class Runner:
         self.run_dir = run_dir
         self.sync = sync
         self.upload_failures = 0
+        self.blocked = 0
         self.stop = False
         self.halted: dict[str, str] = {}
         self._in_total = 0
@@ -125,8 +126,18 @@ class Runner:
                         pre_failed.append(
                             failure(job, FailureType.overlength, "prefix exceeds max_input_tokens")
                         )
-                    else:
-                        reqs.append(self._request(job, cfg))
+                        continue
+                    prior = None
+                    if cfg.depends_on:
+                        prior = self.ledger.prior_fields(run_id, cfg.depends_on, job.locator_key)
+                        if prior is None:
+                            self.ledger.mark_blocked(job.job_id)
+                            self.blocked += 1
+                            processed += 1
+                            continue
+                    req = self._request(job, cfg)
+                    req.prior_fields = prior
+                    reqs.append(req)
                 results: list[Judgment | Failure] = list(pre_failed)
                 if reqs:
                     with ThreadPoolExecutor(max_workers=self.manifest.concurrency) as ex:

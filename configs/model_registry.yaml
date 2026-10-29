@@ -59,6 +59,17 @@ backends:
     specs: [aqa_level1]            # fixed descriptive topics (WildChat-AQA level 1), DESIGN_v0.2.md
     context: whole_conversation
     max_input_tokens: 150000
+  aqa_subtopic:
+    provider: anthropic
+    model: claude-haiku-5-5
+    snapshot: claude-haiku-5-5
+    reasoning_effort: medium
+    unit: conversation
+    targets: [conversation]
+    specs: [aqa_level2]
+    context: whole_conversation
+    max_input_tokens: 150000
+    depends_on: aqa_topic          # level-2 needs the level-1 topic; jobs are `blocked` until it exists
   tnt_assign:
     provider: anthropic
     model: claude-haiku-5-5
