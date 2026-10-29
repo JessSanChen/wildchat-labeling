@@ -49,6 +49,16 @@ backends:
     specs: [clio_facet]
     context: whole_conversation
     max_input_tokens: 150000
+  aqa_topic:
+    provider: anthropic
+    model: claude-haiku-5-5
+    snapshot: claude-haiku-5-5     # no dated snapshots; served model stored per judgment
+    reasoning_effort: medium       # Haiku 5.5 default, recorded explicitly
+    unit: conversation
+    targets: [conversation]
+    specs: [aqa_level1]            # fixed descriptive topics (WildChat-AQA level 1), DESIGN_v0.2.md
+    context: whole_conversation
+    max_input_tokens: 150000
   tnt_assign:
     provider: anthropic
     model: claude-haiku-5-5

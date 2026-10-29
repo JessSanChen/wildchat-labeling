@@ -14,7 +14,8 @@ For a conversation with `T` user turns (the source field `turn`), the starting m
 | Claude Sonnet 5.5 | 2 specifications × (request + response) | 4T |
 | Clio facet extraction (retrospective, whole conversation) | 1 | 1 |
 | TnT-LLM assignment | 1 | 1 |
-| **Total** | | **11T + 2** |
+| aqa_topic | conversation | 1 (fixed WildChat-AQA level-1 topic) |
+| **Total** | | **11T + 3** |
 
 Plus, outside the per-conversation count: TnT taxonomy generation/refinement rounds; Clio cluster descriptions (one call per cluster per seed × 3 seeds); H3 paired-subset extras (local-exchange and facet-summary variants of the same judgments on the paired subset only); and retries.
 

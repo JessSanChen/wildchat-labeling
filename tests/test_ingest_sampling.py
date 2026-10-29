@@ -80,12 +80,12 @@ def test_confirmation_manifest_locked(fixture_source, revision, sampling_cfg, tm
     assert rows
 
 
-def test_job_count_formula_11t_plus_2(fixture_source, revision, registry):
+def test_job_count_formula_11t_plus_3(fixture_source, revision, registry):
     views = list(iter_views(fixture_source, revision))
     v = next(v for v in views if v.n_turns >= 2 and all(u.content for u in v.utterances))
     jobs = [j for b, bc in registry.items() for j in enumerate_jobs(v, b, bc, "r")]
     t = v.n_turns
-    assert len(jobs) == 11 * t + 2
+    assert len(jobs) == 11 * t + 3  # + clio_facets, tnt_assign, aqa_topic per conversation
     assert len({j.job_id for j in jobs}) == len(jobs)
     s = summarize(jobs, registry)
     assert s["llamaguard3_native"]["jobs"] == 2 * t and s["wildguard_native"]["jobs"] == t

@@ -59,6 +59,7 @@ def test_fixture_end_to_end(tmp_path, monkeypatch):
         "claude_judge",
         "clio_facets",
         "tnt_assign",
+        "aqa_topic",
     }
     assert "content" not in res.output
     m = tmp_path / "run.yaml"

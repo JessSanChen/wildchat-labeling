@@ -83,6 +83,12 @@ class ClaudeJudgeAdapter:
         return judgment(req, v, raw, getattr(resp, "model", req.model), t0, in_t, out_t)
 
 
+def _norm_label(x: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", " ", x.lower()).strip()
+
+
 def _coalesce_roles(messages: list[dict[str, str]]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for m in messages:
@@ -146,10 +152,19 @@ class ClaudeExtractionAdapter:
             k: (v if isinstance(v, str | bool | float | int) else json.dumps(v))
             for k, v in obj.items()
         }
+        label = req.spec.spec_key
+        if len(req.spec.labels) > 1:
+            # Closed label set (e.g. the AQA taxonomy): the answer must name one of the labels.
+            want = str(obj.get("topic", obj.get("label", "")))
+            norm = {_norm_label(x): x for x in req.spec.labels}
+            hit = norm.get(_norm_label(want))
+            if hit is None:
+                return failure(req.job, FailureType.parse_error, raw)
+            label = hit
         usage = getattr(resp, "usage", None)
         return judgment(
             req,
-            Verdict(label=req.spec.spec_key, fields=fields),  # type: ignore[arg-type]
+            Verdict(label=label, fields=fields),  # type: ignore[arg-type]
             raw,
             getattr(resp, "model", req.model),
             t0,
