@@ -173,3 +173,53 @@ def test_run_backend_filter_shares_one_ledger(tmp_path, monkeypatch):
                 flat[k2] = flat.get(k2, 0) + n
     assert flat.get("pending", 0) == 0 and flat.get("claimed", 0) == 0
     assert sum(flat.values()) > 0
+
+
+def test_export_review_writes_markdown_not_stdout(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "FIXTURE_DATA", tmp_path / "fx")
+    assert (
+        runner.invoke(
+            cli.app, ["gen-fixtures", "--out", str(tmp_path / "fx"), "--n", "120"]
+        ).exit_code
+        == 0
+    )
+    assert runner.invoke(cli.app, ["plan", "--fixtures", "--split", "smoke"]).exit_code == 0
+    m = tmp_path / "m.yaml"
+    m.write_text(
+        yaml.safe_dump(
+            {
+                "run_id": "rv",
+                "split": "smoke",
+                "sample_version": "v1",
+                "source_revision": cli.FIXTURE_REVISION,
+                "backends": ["clio_facets"],
+                "approved_by": "test",
+            }
+        )
+    )
+    r = runner.invoke(
+        cli.app,
+        ["run", "--run-manifest", str(m), "--fixtures", "--mock-backends", "--skip-preflight"],
+    )
+    assert r.exit_code == 0, r.output
+    outputs = tmp_path / "fx" / "runs" / "rv" / "outputs"
+    out = tmp_path / "review.md"
+    res = runner.invoke(
+        cli.app,
+        [
+            "export-review",
+            "--outputs",
+            str(outputs),
+            "--out",
+            str(out),
+            "--backend",
+            "clio_facets",
+            "--limit",
+            "3",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["exported"] == 3
+    text = out.read_text()
+    assert text.count("\n## ") == 3 and "RESTRICTED" in text
+    assert "## " not in res.output  # nothing but the count on stdout

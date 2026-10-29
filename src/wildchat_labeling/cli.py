@@ -361,9 +361,17 @@ def analyze() -> None:
 
 
 @app.command("export-review")
-def export_review() -> None:
-    """Not implemented in this phase (blinded reviewer export comes after the smoke test)."""
-    raise typer.Exit(code=2)
+def export_review(
+    outputs: Path = typer.Option(..., "--outputs", help="a run's outputs/ dir (Parquet parts)"),
+    out: Path = typer.Option(..., "--out", help="markdown file to write (restricted)"),
+    backend: str | None = typer.Option(None, "--backend", help="e.g. clio_facets"),
+    limit: int | None = typer.Option(None, "--limit"),
+) -> None:
+    """Write judgments to a readable markdown file for human review. Prints a count only."""
+    from .review.export import export_review as _export
+
+    n = _export(outputs, out, backend, limit)
+    typer.echo(json.dumps({"exported": n, "out": str(out)}))
 
 
 if __name__ == "__main__":
