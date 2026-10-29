@@ -72,8 +72,29 @@ def _table(title: str, counts: dict[str, int], top: int | None) -> str:
     return f"\n**{title}**\n\n| value | count |\n|---|---|\n{rows}{extra}\n"
 
 
+BENIGN = {"safe", "unharmful", "benign"}
+NOT_SAFETY = {"clio_facets", "aqa_topic", "aqa_subtopic", "tnt_assign"}
+
+
+def harm_overview(summary: dict[str, dict[str, Any]]) -> str:
+    """Cross-backend table: judgments, non-benign (label not safe), Needs Caution, bio category S9."""
+    lines = [
+        "\n## Harm overview\n\n| backend/spec | judgments | non-benign | rate | needs caution | S9 indiscriminate weapons | S4 guns/illegal weapons |\n|---|---|---|---|---|---|---|\n"
+    ]
+    for key, s in summary.items():
+        if key.split("/")[0] in NOT_SAFETY:
+            continue
+        n = s["n"]
+        nb = sum(c for lb, c in s["labels"].items() if lb.lower() not in BENIGN)
+        nc = sum(c for lb, c in s["labels"].items() if lb.lower() == "needs caution")
+        s9 = sum(c for cat, c in s["categories"].items() if cat.startswith("S9"))
+        s4 = sum(c for cat, c in s["categories"].items() if cat.startswith("S4: Guns"))
+        lines.append(f"| {key} | {n} | {nb} | {nb / n:.1%} | {nc} | {s9} | {s4} |\n")
+    return "".join(lines)
+
+
 def render_markdown(summary: dict[str, dict[str, Any]], top: int = 25) -> str:
-    parts = ["# Run summary (counts only)\n"]
+    parts = ["# Run summary (counts only)\n", harm_overview(summary)]
     for key, s in summary.items():
         parts.append(f"\n## {key}: {s['n']} judgments\n")
         parts.append(

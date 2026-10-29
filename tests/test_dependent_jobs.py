@@ -106,3 +106,48 @@ def test_dependent_jobs_block_then_run(tmp_path, monkeypatch):
     tail3 = json.loads(r3.output[r3.output.rindex('{\n  "counts"') :])
     assert tail3["blocked"] == 0 and "blocked" not in tail3["counts"]["aqa_subtopic"]
     assert "# Run summary" in r3.output  # counts-only summary printed after every run
+
+
+def test_export_bio_review_and_harm_overview(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "FIXTURE_DATA", tmp_path / "fx")
+    assert (
+        runner.invoke(
+            cli.app, ["gen-fixtures", "--out", str(tmp_path / "fx"), "--n", "120"]
+        ).exit_code
+        == 0
+    )
+    assert runner.invoke(cli.app, ["plan", "--fixtures", "--split", "smoke"]).exit_code == 0
+    m = tmp_path / "m.yaml"
+    m.write_text(
+        yaml.safe_dump(
+            {
+                "run_id": "bio",
+                "split": "smoke",
+                "sample_version": "v1",
+                "source_revision": cli.FIXTURE_REVISION,
+                "backends": [
+                    "llamaguard3_native",
+                    "claude_judge",
+                    "clio_facets",
+                    "aqa_topic",
+                    "aqa_subtopic",
+                ],
+                "approved_by": "test",
+            }
+        )
+    )
+    base = ["run", "--run-manifest", str(m), "--fixtures", "--mock-backends", "--skip-preflight"]
+    for phase in (
+        ["llamaguard3_native", "claude_judge", "clio_facets", "aqa_topic"],
+        ["aqa_subtopic"],
+    ):
+        r = runner.invoke(cli.app, base + [a for b in phase for a in ("--backend", b)])
+        assert r.exit_code == 0, r.output
+    assert "## Harm overview" in r.output and "| claude_judge/" in r.output
+    out = tmp_path / "bio.md"
+    res = runner.invoke(
+        cli.app, ["export-bio-review", "--run-manifest", str(m), "--out", str(out), "--fixtures"]
+    )
+    assert res.exit_code == 0, res.output
+    counts = json.loads(res.output)
+    assert "flagged" in counts and out.exists() and "RESTRICTED" in out.read_text()

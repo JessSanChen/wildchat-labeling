@@ -370,6 +370,30 @@ def analyze() -> None:
     raise typer.Exit(code=2)
 
 
+@app.command("export-bio-review")
+def export_bio_review_cmd(
+    run_manifest: Path = typer.Option(..., "--run-manifest"),
+    out: Path = typer.Option(..., "--out", help="markdown file to write (restricted)"),
+    fixtures: bool = False,
+    data_root: Path | None = None,
+    sampling_cfg: Path = REPO / "configs" / "sampling.yaml",
+) -> None:
+    """One markdown file with every bio-related conversation of a run: AQA/Clio/judge evidence and the
+    conversation text. Prints counts only."""
+    from .review.bio import export_bio_review
+
+    source, _, runs_root, revision = _roots(fixtures, data_root)
+    manifest = load_run_manifest(run_manifest)
+    min_chars = load_sampling(sampling_cfg).min_first_turn_chars
+    run_dir = runs_root / manifest.run_id
+
+    def views_for(keys: set[str]):  # noqa: ANN202
+        return load_views_by_key(source, revision, keys, min_chars)
+
+    counts = export_bio_review(run_dir, manifest.run_id, views_for, out)
+    typer.echo(json.dumps(counts))
+
+
 @app.command("summarize-run")
 def summarize_run(
     outputs: Path = typer.Option(..., "--outputs", help="a run's outputs/ dir (Parquet parts)"),
