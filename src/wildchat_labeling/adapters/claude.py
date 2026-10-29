@@ -91,7 +91,7 @@ class ClaudeSubtopicAdapter:
     key = "aqa_subtopic"
     SECTION = "### PARENT "
 
-    def __init__(self, client: Any, max_tokens: int = 512) -> None:
+    def __init__(self, client: Any, max_tokens: int = 2048) -> None:
         self.client = client
         self.max_tokens = max_tokens
 
@@ -220,7 +220,7 @@ class ClaudeExtractionAdapter:
 
     key = "clio_facets"
 
-    def __init__(self, client: Any, max_tokens: int = 1024) -> None:
+    def __init__(self, client: Any, max_tokens: int = 2048) -> None:
         self.client = client
         self.max_tokens = max_tokens
 

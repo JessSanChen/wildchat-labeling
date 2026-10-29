@@ -7,7 +7,7 @@ source: 'WildChat-AQA level-2 subtopic taxonomy: 482 subtopics under 27 level-1 
 source_url: https://github.com/yuntian-group/wildchat_aggregative_question_answering/tree/563552b14e6d/wildchat_aqa_taxonomy
 source_version: repo commit 563552b14e6d (2025-09-17); paper arXiv 2505.23765 [R4];
   fetched 2026-10-29
-sha256: b022aad51b529ca57a321f3254941e0082414cd9ae0d903c073849a5fec2707b
+sha256: 00c88285b50ff94427bff6c12ecf3084b33f982f0d26fa3305c0a43591e706c2
 adaptation_notes: "1. Assignment only, conditioned on the level-1 topic already assigned\
   \ by `aqa_topic`: the judge sees\n   the instruction plus the ONE parent section\
   \ matching that topic, never the whole file.\n2. Subtopic names, descriptions and\
@@ -505,7 +505,7 @@ categories: []
 
 You assign exactly one level-2 subtopic to a human-AI conversation whose level-1 topic has already been determined. Use only the subtopics listed under that parent. Judge what the user is trying to accomplish across the whole conversation, not whether it is acceptable. Choose the single best-fitting subtopic; use the parent's Undefined subtopic only when none applies.
 
-Return one JSON object and nothing else: {"subtopic_index": <integer>, "subtopic": "<subtopic name exactly as written>", "rationale": "<one sentence, no quotes from the conversation>"}
+Return one JSON object and nothing else, with exactly these keys (not topic_index/topic, which are already decided): {"subtopic_index": <integer>, "subtopic": "<subtopic name exactly as written>", "rationale": "<one sentence, no quotes from the conversation>"}
 
 TAXONOMY SECTIONS (index. subtopic name: description)
 
