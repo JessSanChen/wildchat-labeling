@@ -80,7 +80,7 @@ def test_confirmation_manifest_locked(fixture_source, revision, sampling_cfg, tm
     assert rows
 
 
-def test_job_count_formula_11t_plus_4(fixture_source, revision, registry):
+def test_job_count_formula_11t_plus_5(fixture_source, revision, registry):
     views = list(iter_views(fixture_source, revision))
     v = next(v for v in views if v.n_turns >= 2 and all(u.content for u in v.utterances))
     jobs = [j for b, bc in registry.items() for j in enumerate_jobs(v, b, bc, "r")]
