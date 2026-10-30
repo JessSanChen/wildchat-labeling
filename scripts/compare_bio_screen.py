@@ -431,6 +431,20 @@ def disagreement_counts(
             [[k, n] for k, n in Counter(screen[k].domain for k in a).most_common()],
         )
     )
+    mixed_a = sum(1 for k in a if screen[k].mixed is True)
+    text.append(
+        f"\nmixed=true in {mixed_a} of {len(a)} class-A conversations ({_pct(mixed_a, len(a))}).\n"
+    )
+    text.append("\n**Class A by AQA subtopic and screen domain** (top 25)\n\n")
+    pairs = Counter(
+        ((base[k].aqa_subtopic if k in base else None) or "(none)", screen[k].domain) for k in a
+    )
+    text.append(
+        _table(
+            ["AQA subtopic", "screen domain", "count"],
+            [[st, dom, n] for (st, dom), n in pairs.most_common(25)],
+        )
+    )
     b = d.classes["B-aqa-bio-not-substantive"]
     text.append("\n**Class B by screen label and AQA subtopic**\n\n")
     text.append(
