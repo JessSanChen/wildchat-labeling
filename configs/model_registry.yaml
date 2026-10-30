@@ -90,3 +90,13 @@ backends:
     specs: [tnt_taxonomy]
     context: whole_conversation
     max_input_tokens: 150000
+  bio_screen_v2:
+    provider: anthropic
+    model: claude-haiku-5-5
+    snapshot: claude-haiku-5-5
+    reasoning_effort: medium
+    unit: conversation
+    targets: [conversation]
+    specs: [bio_screen_v2]           # v2 of the screen (goal-based substantive rule), policies/bio_screen_v2.md
+    context: whole_conversation
+    max_input_tokens: 150000

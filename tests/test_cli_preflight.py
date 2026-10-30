@@ -62,6 +62,7 @@ def test_fixture_end_to_end(tmp_path, monkeypatch):
         "aqa_topic",
         "aqa_subtopic",
         "bio_screen",
+        "bio_screen_v2",
     }
     assert "content" not in res.output
     m = tmp_path / "run.yaml"
