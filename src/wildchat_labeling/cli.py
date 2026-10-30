@@ -1,18 +1,21 @@
-"""CLI: preflight, plan, run, resume, status, export-schemas, pin-spec, gen-fixtures. Defaults to
-fixtures/dry-run. Real-data execution needs an approved run manifest and a passing preflight."""
+"""CLI: preflight, plan, run, resume, status, submit-batch, collect-batches, export-schemas, pin-spec,
+gen-fixtures. Defaults to fixtures/dry-run. Real-data execution needs an approved run manifest and a
+passing preflight."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 
 from .config import load_registry, load_run_manifest, load_sampling, salt_is_placeholder
 from .ingest.scan import iter_views, load_views_by_key
-from .models import ALL_MODELS, FailureType, Split
+from .models import ALL_MODELS, BackendConfig, FailureType, JobStatus, Split
 from .preflight import all_ok, run_preflight
 from .sampling.jobs import enumerate_jobs, summarize
 from .sampling.plan import existing_summary, read_manifest, sample, write_manifests
@@ -137,6 +140,31 @@ def preflight(
     raise typer.Exit(code=0 if all_ok(checks) else 1)
 
 
+# Batch collection polls the provider at this interval with --wait. Module-level so tests can patch it.
+POLL_SECONDS = 60
+
+
+def _anthropic_client():  # noqa: ANN202
+    """The one place an Anthropic client is constructed; tests monkeypatch this to inject a fake."""
+    import anthropic
+
+    return anthropic.Anthropic()
+
+
+def _claude_adapter(cfg: BackendConfig, client):  # noqa: ANN001, ANN202
+    from .adapters.claude import (
+        ClaudeExtractionAdapter,
+        ClaudeJudgeAdapter,
+        ClaudeSubtopicAdapter,
+    )
+
+    if cfg.unit == "turn":
+        return ClaudeJudgeAdapter(client)
+    if cfg.depends_on:
+        return ClaudeSubtopicAdapter(client)
+    return ClaudeExtractionAdapter(client)
+
+
 def _build_adapters(
     registry,
     backends: list[str],
@@ -170,21 +198,7 @@ def _build_adapters(
             else:
                 adapters[b] = VllmPolicyJudgeAdapter(client)
         elif cfg.provider == "anthropic":
-            import anthropic
-
-            from .adapters.claude import (
-                ClaudeExtractionAdapter,
-                ClaudeJudgeAdapter,
-                ClaudeSubtopicAdapter,
-            )
-
-            client = anthropic.Anthropic()
-            if cfg.unit == "turn":
-                adapters[b] = ClaudeJudgeAdapter(client)
-            elif cfg.depends_on:
-                adapters[b] = ClaudeSubtopicAdapter(client)
-            else:
-                adapters[b] = ClaudeExtractionAdapter(client)
+            adapters[b] = _claude_adapter(cfg, _anthropic_client())
         else:
             raise typer.BadParameter(f"unknown provider {cfg.provider}")
     return adapters
@@ -319,6 +333,298 @@ def resume(
         max_jobs=max_jobs,
         backend=backend,
     )
+
+
+def _prepare_run(
+    run_manifest: Path,
+    fixtures: bool,
+    data_root: Path | None,
+    registry_cfg: Path,
+    sampling_cfg: Path,
+    skip_preflight: bool,
+):  # noqa: ANN202
+    """Shared by the batch commands: manifest, registry, specs, conversation views, run dir. Same
+    fail-closed preflight as `run` (no vLLM check: the batch path is Anthropic-only)."""
+    source, manifests_root, runs_root, revision = _roots(fixtures, data_root)
+    manifest = load_run_manifest(run_manifest)
+    registry = load_registry(registry_cfg)
+    specs = load_specs(REPO / "policies")
+    if not (fixtures and skip_preflight):
+        checks = run_preflight(manifest, registry, specs, source, manifests_root, fixtures, None)
+        if not all_ok(checks):
+            for c in checks:
+                if not c.ok:
+                    typer.echo(f"[FAIL] {c.name}: {c.detail}")
+            raise typer.Exit(code=1)
+    scfg = load_sampling(sampling_cfg)
+    rows = read_manifest(manifests_root, manifest.sample_version, manifest.split)
+    views = load_views_by_key(
+        source, revision, {r.locator_key for r in rows}, scfg.min_first_turn_chars
+    )
+    return manifest, registry, specs, views, runs_root / manifest.run_id
+
+
+def _definitely_rejected(exc: Exception) -> bool:
+    """True when the provider answered the create call with an error (no batch exists). A connection
+    error or timeout is ambiguous: the batch may exist, so its record stays `submitting`."""
+    try:
+        import anthropic
+    except ImportError:  # pragma: no cover
+        return False
+    return isinstance(exc, anthropic.APIStatusError)
+
+
+@app.command("submit-batch")
+def submit_batch(
+    run_manifest: Path = typer.Option(..., "--run-manifest"),
+    backend: str = typer.Option(..., "--backend", help="one Anthropic-backed backend"),
+    max_jobs: int | None = typer.Option(None, "--max-jobs", help="claim at most this many"),
+    fixtures: bool = False,
+    data_root: Path | None = None,
+    registry_cfg: Path = REPO / "configs" / "model_registry.yaml",
+    sampling_cfg: Path = REPO / "configs" / "sampling.yaml",
+    skip_preflight: bool = typer.Option(False, help="fixtures only"),
+) -> None:
+    """Claim pending jobs of one backend and submit them through the Message Batches API.
+
+    Batch ids are stored before the provider call returns control (placeholder row, then the real
+    id), so a crash never leaves submitted work unaccounted for. Jobs stay `claimed` until
+    `collect-batches` commits their results. Prints counts and batch ids only."""
+    _log()
+    from .adapters.base import JudgeRequest, build_messages, failure, target_role
+    from .adapters.claude_batch import BatchSubmitter
+    from .ledger.sqlite import Ledger
+    from .models import Failure, Judgment
+    from .runner import write_forensic
+
+    manifest, registry, specs, views, run_dir = _prepare_run(
+        run_manifest, fixtures, data_root, registry_cfg, sampling_cfg, skip_preflight
+    )
+    if backend not in manifest.backends:
+        typer.echo(f"[FAIL] --backend not in manifest: {backend}", err=True)
+        raise typer.Exit(code=1)
+    cfg = registry[backend]
+    if cfg.provider != "anthropic":
+        typer.echo(f"[FAIL] submit-batch needs provider=anthropic; {backend} is {cfg.provider}")
+        raise typer.Exit(code=1)
+    run_id = manifest.run_id
+    ledger = Ledger(run_dir / "ledger.sqlite")
+    jobs = [
+        j
+        for v in views.values()
+        for b in manifest.backends
+        for j in enumerate_jobs(v, b, registry[b], run_id)
+    ]
+    if len(jobs) > manifest.caps.max_jobs:
+        typer.echo(f"[FAIL] {len(jobs)} jobs exceed cap {manifest.caps.max_jobs}")
+        raise typer.Exit(code=1)
+    added = ledger.add_jobs(jobs)
+    reset = ledger.reset_stale_claims(run_id)
+    client = _anthropic_client()
+    adapter = _claude_adapter(cfg, client)
+    claimed = ledger.claim(run_id, backend, max_jobs or manifest.caps.max_jobs)
+    started = datetime.now(UTC).isoformat()
+    pairs = []
+    immediate: list[Judgment | Failure] = []
+    blocked = 0
+    for job in claimed:
+        if job.prefix_tokens > cfg.max_input_tokens:
+            immediate.append(
+                failure(job, FailureType.overlength, "prefix exceeds max_input_tokens")
+            )
+            continue
+        prior = None
+        if cfg.depends_on:
+            prior = ledger.prior_fields(run_id, cfg.depends_on, job.locator_key)
+            if prior is None:
+                ledger.mark_blocked(job.job_id)
+                blocked += 1
+                continue
+        req = JudgeRequest(
+            job=job,
+            messages=build_messages(views[job.locator_key], job),
+            target_role=target_role(job),
+            spec=specs.get(job.spec) if job.spec != "native" else None,
+            model=cfg.model,
+            reasoning_effort=cfg.reasoning_effort,
+            prior_fields=prior,
+        )
+        pairs.append((req, adapter))
+    prepared = BatchSubmitter.prepare(pairs)
+    immediate += prepared.immediate
+    for res in immediate:
+        if isinstance(res, Judgment):
+            ledger.commit_success(res, started)
+        else:
+            ledger.mark_failure(res, manifest.caps.max_attempts_per_job, started)
+            write_forensic(run_dir, res)
+    submitter = BatchSubmitter(client)
+    batch_ids: list[str] = []
+    submitted_jobs = 0
+    rejected = unreconciled = 0
+    chunks = submitter.chunk(prepared.requests)
+    for i, chunk in enumerate(chunks):
+        placeholder = ledger.begin_batch_submission(run_id, backend, [r.job_id for r in chunk])
+        try:
+            sub = submitter.submit(chunk)
+        except Exception as exc:  # noqa: BLE001
+            if _definitely_rejected(exc):
+                ledger.release_batch(placeholder)
+                ledger.event(run_id, "batch_rejected", f"{backend} {type(exc).__name__}")
+                rejected += 1
+            else:
+                ledger.event(run_id, "batch_unreconciled", f"{backend} {type(exc).__name__}")
+                unreconciled += 1
+            # Later chunks are not attempted; their jobs are released back to pending now.
+            if i + 1 < len(chunks):
+                ledger.reset_stale_claims(run_id)
+            break
+        ledger.finalize_batch_submission(placeholder, sub.batch_id)
+        ledger.event(run_id, "batch_submitted", f"{backend} {sub.batch_id} n={len(chunk)}")
+        batch_ids.append(sub.batch_id)
+        submitted_jobs += len(chunk)
+    typer.echo(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "backend": backend,
+                "jobs_added": added,
+                "stale_claims_reset": reset,
+                "claimed": len(claimed),
+                "submitted": submitted_jobs,
+                "batches": batch_ids,
+                "immediate_results": len(immediate),
+                "blocked": blocked,
+                "rejected_submissions": rejected,
+                "unreconciled_submissions": unreconciled,
+                "counts": ledger.counts(run_id),
+            },
+            indent=2,
+        )
+    )
+    ledger.close()
+    if unreconciled:
+        raise typer.Exit(code=1)
+
+
+@app.command("collect-batches")
+def collect_batches(
+    run_manifest: Path = typer.Option(..., "--run-manifest"),
+    wait: bool = typer.Option(False, "--wait", help="poll until every open batch has ended"),
+    release_unreconciled: bool = typer.Option(
+        False,
+        "--release-unreconciled",
+        help="return the jobs of submissions whose provider id was never stored to pending "
+        "(operator decision: if the provider did create the batch, the work is billed twice)",
+    ),
+    fixtures: bool = False,
+    data_root: Path | None = None,
+    registry_cfg: Path = REPO / "configs" / "model_registry.yaml",
+    sampling_cfg: Path = REPO / "configs" / "sampling.yaml",
+    skip_preflight: bool = typer.Option(False, help="fixtures only"),
+) -> None:
+    """Retrieve every uncollected batch of the run and commit its results through the ledger exactly
+    like `run` (outputs, attempts, forensic sink, checkpoint + S3 sync). Prints counts only."""
+    _log()
+    from .adapters.base import JudgeRequest, build_messages, target_role
+    from .adapters.claude_batch import BatchCollector
+    from .ledger.sqlite import Ledger
+    from .models import Judgment
+    from .runner import Runner, write_forensic
+
+    manifest, registry, specs, views, run_dir = _prepare_run(
+        run_manifest, fixtures, data_root, registry_cfg, sampling_cfg, skip_preflight
+    )
+    run_id = manifest.run_id
+    ledger = Ledger(run_dir / "ledger.sqlite")
+    unreconciled = ledger.batches(run_id, ("submitting",))
+    released = 0
+    if release_unreconciled:
+        for b in unreconciled:
+            released += ledger.release_batch(b.batch_id)
+            ledger.event(run_id, "batch_released", f"{b.backend} n={b.n_requests}")
+        unreconciled = []
+    open_batches = ledger.batches(run_id, ("submitted",))
+    collected = 0
+    succeeded = 0
+    failed: dict[str, int] = {}
+    result_types: dict[str, int] = {}
+    still_processing: list[str] = []
+    adapters: dict = {}
+    if open_batches:
+        client = _anthropic_client()
+        collector = BatchCollector(client)
+        for b in open_batches:
+            adapters.setdefault(b.backend, _claude_adapter(registry[b.backend], client))
+        while True:
+            still_processing = []
+            for b in ledger.batches(run_id, ("submitted",)):
+                if collector.status(b.batch_id) != "ended":
+                    still_processing.append(b.batch_id)
+                    continue
+                cfg = registry[b.backend]
+                requests = {}
+                for jid in ledger.batch_job_ids(b.batch_id):
+                    job = ledger.get_job(jid)
+                    if job.status != JobStatus.claimed:
+                        continue  # committed by an earlier, interrupted collection
+                    req = JudgeRequest(
+                        job=job,
+                        messages=build_messages(views[job.locator_key], job),
+                        target_role=target_role(job),
+                        spec=specs.get(job.spec) if job.spec != "native" else None,
+                        model=cfg.model,
+                        reasoning_effort=cfg.reasoning_effort,
+                        prior_fields=(
+                            ledger.prior_fields(run_id, cfg.depends_on, job.locator_key)
+                            if cfg.depends_on
+                            else None
+                        ),
+                    )
+                    requests[jid] = (req, adapters[b.backend])
+                got = collector.collect(b.batch_id, requests)
+                for res in got.results:
+                    if isinstance(res, Judgment):
+                        ledger.commit_success(res, b.submitted_at)
+                        succeeded += 1
+                    else:
+                        ledger.mark_failure(res, manifest.caps.max_attempts_per_job, b.submitted_at)
+                        write_forensic(run_dir, res)
+                        failed[res.type.value] = failed.get(res.type.value, 0) + 1
+                for k, n in got.by_result_type.items():
+                    result_types[k] = result_types.get(k, 0) + n
+                ledger.mark_batch_collected(b.batch_id)
+                ledger.event(
+                    run_id,
+                    "batch_collected",
+                    f"{b.backend} {b.batch_id} n={len(got.results)} unknown_ids={got.n_unknown_ids}",
+                )
+                collected += 1
+            if not still_processing or not wait:
+                break
+            time.sleep(POLL_SECONDS)
+    runner = Runner(
+        ledger, manifest, registry, adapters, views, specs, run_dir, sync=S3Sync.from_env()
+    )
+    runner.checkpoint()
+    typer.echo(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "batches_collected": collected,
+                "batches_still_processing": len(still_processing),
+                "unreconciled_submissions": len(unreconciled),
+                "jobs_released": released,
+                "succeeded": succeeded,
+                "failed": failed,
+                "result_types": result_types,
+                "upload_failures": runner.upload_failures,
+                "counts": ledger.counts(run_id),
+            },
+            indent=2,
+        )
+    )
+    ledger.close()
 
 
 @app.command()
