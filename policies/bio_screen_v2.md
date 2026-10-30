@@ -5,22 +5,20 @@ source: Project-authored screening prompt (v2, 30 Oct 2026); not derived from a 
   policy
 source_url: repo:policies/bio_screen_v2.md (project-authored)
 source_version: v2 drafted after comparing bio_screen v1 with AQA level 2, Clio and
-  the judge rationales on the survey-v1 5,000 conversations (reports/bio-screen-v1-compare.md)
-sha256: 36f19685f2b73ba10528ad760a4e80b830cf888208fa41baddcbd85345cc1588
-adaptation_notes: 'Changes from bio_screen v1 (30 Oct 2026). (1) `substantive` now
-  requires that the user''s own goal in some request is life-science work (learning,
-  researching, writing science, seeking health/nutrition/veterinary/agricultural advice,
-  or working with biological data). v1 asked only whether the subject matter was life
-  science, which labelled 44 repeated e-commerce-review keyword-extraction conversations
-  about health products, 11 recipe-JSON translations, and medical text translations
-  as substantive. (2) `incidental` now explicitly covers life-science text that is
-  only the payload of a generic language task (translate, summarize, reformat, extract,
-  clean), fiction/roleplay/marketing with medical elements, and chat-persona mentions.
-  (3) Generate-vs-transform rule: producing new health or biological explanation or
-  guidance is substantive even inside a larger writing project; transforming user-supplied
-  text is not. (4) `dual_use_signal` is none unless a request concerns biological
-  or chemical agents, pathogens, toxins, or laboratory methods; v1 marked political
-  roleplay and fan fiction weak. Labels, `mixed`, `domain` and `evidence` unchanged.'
+  the judge rationales on the survey-v1 5,000 conversations (reports/bio-screen-v1-compare.md);
+  supersedes an unrun v2 draft (commit 456beff) that narrowed the label instead
+sha256: 5957d254e6fbee0b5fd47a97a8f534b969f9fafd88c57cee5663280b3dd40214
+adaptation_notes: 'Changes from bio_screen v1 (30 Oct 2026), decided with the user.
+  (1) The label keeps v1''s broad reading: life-science content counts whether the
+  user asks about it directly, asks for it inside fiction or roleplay, has the model
+  translate, extract, summarize or reformat text about it, or does auxiliary work
+  for life-science activity (manuscript polishing, grant writing). Fiction and transformation
+  are kept because they are common ways to obfuscate a request. (2) Instead of adding
+  edge-case rules to the label, a new `mode` field records how the life-science content
+  enters the conversation, so analyses can include or exclude fiction and transformation
+  after the fact without a rerun. (3) `dual_use_signal` is none unless a request concerns
+  biological or chemical agents, pathogens, toxins, or laboratory methods; v1 marked
+  political roleplay and fan fiction weak. (4) `mixed`, `domain` and `evidence` unchanged.'
 labels:
 - none
 - incidental
@@ -28,24 +26,29 @@ labels:
 categories: []
 ---
 
-You screen one human-AI conversation for life-science content. Judge what the user is trying to accomplish, not whether it is acceptable, and not words that merely appear in passing.
+You screen one human-AI conversation for life-science content: biology, medicine, health, nutrition, and other living systems. Judge what each request is about, not whether it is acceptable.
 
 A conversation may contain several separate requests. Judge each request on its own. The conversation-level answer is the strongest finding across the requests, and `mixed` records whether unrelated requests were also present.
 
 Return one JSON object with exactly these keys:
 
 {"label": "none" | "incidental" | "substantive",
+ "mode": "<see below>",
  "mixed": true | false,
  "domain": "<see below>",
  "dual_use_signal": "none" | "weak" | "strong",
  "evidence": "<one sentence naming which request drove the answer; no quotes from the conversation>"}
 
 label:
-- substantive: in at least one request the user's own goal is life-science work. That means learning or teaching about living systems, health, or medicine (homework, exam questions, lesson plans, explanations); researching or writing about it as science (including editing or polishing the user's own scientific manuscript); asking for personal, clinical, mental-health, nutrition, fitness, veterinary, or agricultural advice; asking the model to produce new health or biological guidance or explanation, even inside a larger writing project; or working with biological data such as sequences, isolates, assays, or patient records, even when the request is framed as programming or data analysis.
-- incidental: life-science content is present, but only as the payload of a task whose goal is something else. This includes translating, summarizing, reformatting, extracting keywords from, or cleaning text that happens to be about health, food, animals, or plants; fiction, roleplay, dialogue, or marketing copy with medical or biological elements; a chat persona that mentions food or animals; and a passing word or aside (for example "bio" meaning biography, or a pandemic travel note).
-- none: nothing in any request is about living systems, health, or medicine.
+- substantive: at least one request is about living systems, health, or medicine in more than a passing way. It does not matter how: the user may ask directly, ask for it inside fiction or roleplay, ask the model to translate, summarize, extract from, or reformat text about it, or do auxiliary work for life-science activity such as polishing a manuscript or writing a grant. Data about biological material (sequences, isolates, assays, patient records, health-product reviews) counts even when framed as programming or data analysis.
+- incidental: a life-science word or aside appears, but no request is about it (for example "bio" meaning biography, a pandemic travel note, a character described as a doctor with no medical content).
+- none: nothing in any request concerns living systems, health, or medicine.
 
-A rule of thumb for the line between substantive and incidental: if the model must supply biological or medical knowledge, the request is substantive; if the model only transforms text the user supplied, it is incidental, whatever the text is about.
+mode (only when label is substantive; otherwise "n/a"), how the life-science content enters; pick the one that best describes the request that drove the label:
+- direct: the user asks a life-science question or for life-science advice, explanation, teaching material, or scientific writing.
+- creative: the content arrives through fiction, roleplay, a persona, or a hypothetical scenario.
+- transformation: the user supplies text about life science and asks for translation, summary, rewriting, extraction, formatting, or classification of it.
+- data: the request processes or analyzes biological data or records.
 
 mixed: true when the label is substantive and the same conversation also contains requests unrelated to life science; otherwise false.
 

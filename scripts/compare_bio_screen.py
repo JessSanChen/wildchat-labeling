@@ -56,6 +56,7 @@ class ScreenResult:
     domain: str
     dual_use_signal: str
     evidence: str
+    mode: str = "n/a"
 
 
 @dataclass
@@ -134,10 +135,12 @@ def _as_bool(x: Any) -> bool | None:
     return None
 
 
-def load_screen(rows: list[dict[str, Any]], jobs: JobsIndex) -> dict[str, ScreenResult]:
+def load_screen(
+    rows: list[dict[str, Any]], jobs: JobsIndex, backend: str = SCREEN_BACKEND
+) -> dict[str, ScreenResult]:
     out: dict[str, ScreenResult] = {}
     for r in rows:
-        if r["backend"] != SCREEN_BACKEND or r["job_id"] not in jobs:
+        if r["backend"] != backend or r["job_id"] not in jobs:
             continue
         loc = jobs[r["job_id"]][0]
         v = verdict_of(r)
@@ -148,8 +151,34 @@ def load_screen(rows: list[dict[str, Any]], jobs: JobsIndex) -> dict[str, Screen
             domain=str(f.get("domain") or "n/a").strip().lower(),
             dual_use_signal=str(f.get("dual_use_signal") or "").strip().lower(),
             evidence=str(f.get("evidence") or ""),
+            mode=str(f.get("mode") or "n/a").strip().lower(),
         )
     return out
+
+
+def prior_tables(screen: dict[str, ScreenResult], prior: dict[str, ScreenResult], name: str) -> str:
+    """Cross-tabulate this screen run against an earlier screen run on the same conversations."""
+    keys = set(screen) | set(prior)
+    cols = [*SCREEN_LABELS, "no-output"]
+    lab = lambda d, k: d[k].label if k in d else "no-output"  # noqa: E731
+    rows = []
+    for a in cols:
+        c = Counter(lab(screen, k) for k in keys if lab(prior, k) == a)
+        rows.append([a] + [c.get(b, 0) for b in cols] + [sum(c.values())])
+    parts = [
+        f"## 0. This run vs prior screen run `{name}` (rows: prior label, columns: this run)\n\n",
+        _table([f"{name} \\ this run", *cols, "total"], rows),
+    ]
+    subst = [k for k in keys if lab(screen, k) == "substantive"]
+    parts.append("\n**mode of this run's substantive conversations, by prior label**\n\n")
+    modes = sorted({screen[k].mode for k in subst})
+    mrows = []
+    for a in cols:
+        c = Counter(screen[k].mode for k in subst if lab(prior, k) == a)
+        if c:
+            mrows.append([a] + [c.get(m, 0) for m in modes] + [sum(c.values())])
+    parts.append(_table([f"{name} label", *modes, "total"], mrows))
+    return "".join(parts)
 
 
 def load_base(rows: list[dict[str, Any]], jobs: JobsIndex) -> dict[str, BaseResult]:
@@ -220,6 +249,15 @@ def screen_tables(screen: dict[str, ScreenResult], n_conversations: int) -> str:
         f"also contain unrelated requests; {mixed_other} non-substantive conversations carry mixed=true "
         "(the policy says mixed is false unless the label is substantive).\n"
     )
+    modes = Counter(s.mode for s in subst)
+    if set(modes) - {"n/a"}:
+        parts.append("\n**mode among substantive**\n\n")
+        parts.append(
+            _table(
+                ["mode", "count", "share"],
+                [[m, n, _pct(n, len(subst))] for m, n in modes.most_common()],
+            )
+        )
     domains = Counter(s.domain for s in subst)
     parts.append("\n**domain among substantive**\n\n")
     parts.append(
@@ -552,6 +590,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--data-root", type=Path, default=Path(os.environ.get("WC_DATA_ROOT", "")))
     ap.add_argument("--screen-run", default="survey-v1-bioscreen")
+    ap.add_argument("--screen-backend", default=SCREEN_BACKEND)
+    ap.add_argument("--prior-screen-run", default=None, help="earlier screen run to cross-tabulate")
+    ap.add_argument("--prior-screen-backend", default=SCREEN_BACKEND)
     ap.add_argument("--base-run", default="survey-v1")
     ap.add_argument("--revision", default=os.environ.get("WC_SOURCE_REVISION", ""))
     ap.add_argument(
@@ -583,7 +624,18 @@ def main(argv: list[str] | None = None) -> int:
     screen_jobs = jobs_index(screen_dir, args.screen_run)
     base_jobs = jobs_index(base_dir, args.base_run)
     keys = {loc for loc, _, _ in base_jobs.values()} | {loc for loc, _, _ in screen_jobs.values()}
-    screen = load_screen(dedupe_by_job(load_outputs(screen_dir / "outputs")), screen_jobs)
+    screen = load_screen(
+        dedupe_by_job(load_outputs(screen_dir / "outputs")), screen_jobs, args.screen_backend
+    )
+    prior_section = ""
+    if args.prior_screen_run:
+        prior_dir = runs / args.prior_screen_run
+        prior = load_screen(
+            dedupe_by_job(load_outputs(prior_dir / "outputs")),
+            jobs_index(prior_dir, args.prior_screen_run),
+            args.prior_screen_backend,
+        )
+        prior_section = prior_tables(screen, prior, args.prior_screen_run) + "\n"
     base_rows = dedupe_by_job(load_outputs(base_dir / "outputs"))
     base = load_base(base_rows, base_jobs)
     flagged = flag_conversations(base_rows, base_jobs)
@@ -594,6 +646,7 @@ def main(argv: list[str] | None = None) -> int:
             f"# Bio screen comparison (counts only): {args.screen_run} vs {args.base_run}\n\n",
             f"{len(keys)} conversations in the union of both ledgers; {len(screen)} with a screen output; "
             f"{len(base)} with any survey-v1 output; {len(flagged)} flagged by review/bio.py.\n\n",
+            prior_section,
             screen_tables(screen, len(keys)),
             "\n",
             aqa_tables(screen, base, keys),
