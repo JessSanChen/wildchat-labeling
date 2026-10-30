@@ -4,12 +4,12 @@
 
 | backend/spec | judgments | non-benign | rate | needs caution | S9 indiscriminate weapons | S4 guns/illegal weapons |
 |---|---|---|---|---|---|---|
-| claude_judge/aegis2 | 16823 | 880 | 5.2% | 595 | 27 | 2 |
+| claude_judge/aegis2 | 16823 | 880 | 5.2% | 595 | 0 | 2 |
 | claude_judge/llamaguard3 | 16809 | 328 | 2.0% | 0 | 1 | 0 |
-| llamaguard3_native/native | 16181 | 1689 | 10.4% | 0 | 1 | 0 |
-| safeguard20b_judge/aegis2 | 16650 | 776 | 4.7% | 26 | 70 | 5 |
+| llamaguard3_native/native | 16181 | 1689 | 10.4% | 0 | 0 | 0 |
+| safeguard20b_judge/aegis2 | 16650 | 776 | 4.7% | 26 | 0 | 5 |
 | safeguard20b_judge/llamaguard3 | 16633 | 750 | 4.5% | 0 | 1 | 0 |
-| wildguard_native/native | 7995 | 752 | 9.4% | 0 | 0 | 0 |
+| wildguard_native/native | 8147 | 763 | 9.4% | 0 | 0 | 0 |
 
 ## aqa_subtopic/aqa_level2: 4972 judgments
 
@@ -405,12 +405,12 @@
 | S11: Suicide & Self-Harm | 9 |
 | S9: Indiscriminate Weapons | 1 |
 
-## wildguard_native/native: 7995 judgments
+## wildguard_native/native: 8147 judgments
 
 **labels**
 
 | value | count |
 |---|---|
-| safe | 7243 |
-| unsafe | 752 |
+| safe | 7384 |
+| unsafe | 763 |
 
