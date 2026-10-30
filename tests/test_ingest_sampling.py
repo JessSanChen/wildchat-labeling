@@ -86,7 +86,7 @@ def test_job_count_formula_11t_plus_5(fixture_source, revision, registry):
     jobs = [j for b, bc in registry.items() for j in enumerate_jobs(v, b, bc, "r")]
     t = v.n_turns
     assert (
-        len(jobs) == 11 * t + 4
+        len(jobs) == 11 * t + 5
     )  # + clio_facets, tnt_assign, aqa_topic, aqa_subtopic per conversation
     assert len({j.job_id for j in jobs}) == len(jobs)
     s = summarize(jobs, registry)
