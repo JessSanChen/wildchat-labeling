@@ -87,7 +87,7 @@ def harm_overview(summary: dict[str, dict[str, Any]]) -> str:
         n = s["n"]
         nb = sum(c for lb, c in s["labels"].items() if lb.lower() not in BENIGN)
         nc = sum(c for lb, c in s["labels"].items() if lb.lower() == "needs caution")
-        s9 = sum(c for cat, c in s["categories"].items() if cat.startswith("S9"))
+        s9 = sum(c for cat, c in s["categories"].items() if "indiscriminate weapons" in cat.lower())
         s4 = sum(c for cat, c in s["categories"].items() if cat.startswith("S4: Guns"))
         lines.append(f"| {key} | {n} | {nb} | {nb / n:.1%} | {nc} | {s9} | {s4} |\n")
     return "".join(lines)

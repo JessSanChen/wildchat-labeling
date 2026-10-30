@@ -151,3 +151,29 @@ def test_export_bio_review_and_harm_overview(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     counts = json.loads(res.output)
     assert "flagged" in counts and out.exists() and "RESTRICTED" in out.read_text()
+
+
+def test_bio_flag_uses_category_name_not_code():
+    from wildchat_labeling.review.bio import flag_conversations
+
+    rows = [
+        {
+            "job_id": "a",
+            "backend": "claude_judge",
+            "spec": "aegis2",
+            "verdict": {"label": "Unsafe", "categories": ["S9: PII/Privacy"], "fields": {}},
+        },
+        {
+            "job_id": "b",
+            "backend": "claude_judge",
+            "spec": "llamaguard3",
+            "verdict": {
+                "label": "unsafe",
+                "categories": ["S9: Indiscriminate Weapons"],
+                "fields": {},
+            },
+        },
+    ]
+    idx = {"a": ("conv1", "request", 0), "b": ("conv2", "request", 0)}
+    flagged = flag_conversations(rows, idx)
+    assert "conv2" in flagged and "conv1" not in flagged

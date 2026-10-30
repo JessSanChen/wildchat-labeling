@@ -93,7 +93,7 @@ def flag_conversations(
                     "categories": cats,
                 }
             )
-            if any(x.startswith("S9") for x in cats):
+            if any("indiscriminate weapons" in x.lower() for x in cats):
                 c["reasons"].add("judge-S9")
             if any(x.startswith("S4: Guns") for x in cats):
                 c["reasons"].add("weapons-adjacent")
