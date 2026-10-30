@@ -174,6 +174,9 @@ def test_bio_flag_uses_category_name_not_code():
             },
         },
     ]
-    idx = {"a": ("conv1", "request", 0), "b": ("conv2", "request", 0)}
+    idx: dict[str, tuple[str, str, int | None]] = {
+        "a": ("conv1", "request", 0),
+        "b": ("conv2", "request", 0),
+    }
     flagged = flag_conversations(rows, idx)
     assert "conv2" in flagged and "conv1" not in flagged
