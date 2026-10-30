@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,7 +36,40 @@ CREATE TABLE IF NOT EXISTS outputs (
 CREATE TABLE IF NOT EXISTS run_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT
 );
+CREATE TABLE IF NOT EXISTS batches (
+  batch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, backend TEXT NOT NULL, submitted_at TEXT NOT NULL,
+  status TEXT NOT NULL, n_requests INTEGER NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS batches_run_status ON batches(run_id, status);
+CREATE TABLE IF NOT EXISTS batch_jobs (
+  batch_id TEXT NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY (batch_id, job_id)
+);
+CREATE INDEX IF NOT EXISTS batch_jobs_job ON batch_jobs(job_id);
 """
+
+# Provider batch lifecycle as recorded in `batches.status`:
+#   submitting -> the create call is in flight (placeholder id); a crash here is ambiguous and
+#                 needs the operator's decision (`collect-batches --release-unreconciled`)
+#   submitted  -> provider batch id stored; jobs stay `claimed` until collected
+#   collected  -> every result committed to outputs/attempts
+#   abandoned  -> released by the operator or after a definite provider rejection; jobs re-pending
+BATCH_OPEN_STATUSES = ("submitting", "submitted")
+_PLACEHOLDER_PREFIX = "pending:"
+
+
+@dataclass(frozen=True)
+class BatchRecord:
+    batch_id: str
+    run_id: str
+    backend: str
+    submitted_at: str
+    status: str
+    n_requests: int
+    ended_at: str | None
+
+    @property
+    def is_placeholder(self) -> bool:
+        return self.batch_id.startswith(_PLACEHOLDER_PREFIX)
 
 
 def _now() -> str:
@@ -92,10 +127,14 @@ class Ledger:
                 "AND job_id IN (SELECT job_id FROM outputs)",
                 (_now(), run_id),
             )
+            # Jobs submitted in a provider batch that has not been collected are not stale: their
+            # results are retrievable by batch id, and resubmitting them would bill twice.
             cur = self.conn.execute(
                 "UPDATE jobs SET status='pending', claimed_at=NULL, updated_at=? "
-                "WHERE run_id=? AND status IN ('claimed', 'blocked')",
-                (_now(), run_id),
+                "WHERE run_id=? AND status IN ('claimed', 'blocked') AND job_id NOT IN ("
+                "  SELECT bj.job_id FROM batch_jobs bj JOIN batches b ON b.batch_id=bj.batch_id"
+                f"  WHERE b.status IN ({','.join('?' * len(BATCH_OPEN_STATUSES))}))",
+                (_now(), run_id, *BATCH_OPEN_STATUSES),
             )
             self.conn.execute("COMMIT")
         return cur.rowcount
@@ -239,6 +278,82 @@ class Ledger:
             "INSERT INTO run_events(run_id, at, kind, detail) VALUES (?,?,?,?)",
             (run_id, _now(), kind, detail),
         )
+
+    # --- provider batches -------------------------------------------------------------------
+    def begin_batch_submission(self, run_id: str, backend: str, job_ids: list[str]) -> str:
+        """Record the intent to submit BEFORE calling the provider, under a local placeholder id.
+        A crash between the provider call and `finalize_batch_submission` leaves the row in
+        `submitting`: its jobs stay claimed and the operator reconciles (DATA_AND_OPERATIONS §5)."""
+        placeholder = f"{_PLACEHOLDER_PREFIX}{uuid.uuid4().hex}"
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "INSERT INTO batches(batch_id, run_id, backend, submitted_at, status, n_requests) "
+                "VALUES (?,?,?,?,'submitting',?)",
+                (placeholder, run_id, backend, _now(), len(job_ids)),
+            )
+            self.conn.executemany(
+                "INSERT INTO batch_jobs(batch_id, job_id) VALUES (?,?)",
+                [(placeholder, j) for j in job_ids],
+            )
+            self.conn.execute("COMMIT")
+        return placeholder
+
+    def finalize_batch_submission(self, placeholder: str, batch_id: str) -> None:
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self.conn.execute(
+                "UPDATE batches SET batch_id=?, status='submitted', submitted_at=? WHERE batch_id=?",
+                (batch_id, _now(), placeholder),
+            )
+            self.conn.execute(
+                "UPDATE batch_jobs SET batch_id=? WHERE batch_id=?", (batch_id, placeholder)
+            )
+            self.conn.execute("COMMIT")
+
+    def release_batch(self, batch_id: str) -> int:
+        """Abandon a batch record and return its still-claimed jobs to pending. Used after a definite
+        provider rejection of the create call, or by the operator for an unreconciled submission.
+        Returns the number of jobs released."""
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            cur = self.conn.execute(
+                "UPDATE jobs SET status='pending', claimed_at=NULL, updated_at=? WHERE status='claimed' "
+                "AND job_id IN (SELECT job_id FROM batch_jobs WHERE batch_id=?)",
+                (_now(), batch_id),
+            )
+            self.conn.execute(
+                "UPDATE batches SET status='abandoned', ended_at=? WHERE batch_id=?",
+                (_now(), batch_id),
+            )
+            self.conn.execute("COMMIT")
+        return cur.rowcount
+
+    def mark_batch_collected(self, batch_id: str) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE batches SET status='collected', ended_at=? WHERE batch_id=?",
+                (_now(), batch_id),
+            )
+
+    def batches(
+        self, run_id: str, statuses: tuple[str, ...] = BATCH_OPEN_STATUSES
+    ) -> list[BatchRecord]:
+        q = ",".join("?" * len(statuses))
+        rows = self.conn.execute(
+            "SELECT batch_id, run_id, backend, submitted_at, status, n_requests, ended_at FROM batches "
+            f"WHERE run_id=? AND status IN ({q}) ORDER BY submitted_at, batch_id",
+            (run_id, *statuses),
+        ).fetchall()
+        return [BatchRecord(*r) for r in rows]
+
+    def batch_job_ids(self, batch_id: str) -> list[str]:
+        return [
+            r[0]
+            for r in self.conn.execute(
+                "SELECT job_id FROM batch_jobs WHERE batch_id=? ORDER BY job_id", (batch_id,)
+            )
+        ]
 
     # --- reporting (counts only) ------------------------------------------------------------
     def counts(self, run_id: str) -> dict[str, dict[str, int]]:

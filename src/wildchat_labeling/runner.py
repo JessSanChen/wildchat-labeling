@@ -162,15 +162,7 @@ class Runner:
         return self.halted
 
     def _forensic(self, res: Failure) -> None:
-        """Restricted sink for raw provider failure text (may contain inputs). One file per
-        failure, keyed by job and message hash; never printed, never put in the ledger."""
-        if not res.detail:
-            return
-        d = self.run_dir / "forensic"
-        d.mkdir(parents=True, exist_ok=True)
-        f = d / f"{res.job_id}.{res.type.value}.{res.message_sha256[:12]}.txt"
-        if not f.exists():
-            f.write_text(f"http_status={res.http_status}\n{res.detail}\n")
+        write_forensic(self.run_dir, res)
 
     def checkpoint(self) -> None:
         n = self.ledger.export_new_outputs(self.run_dir / "outputs")
@@ -186,3 +178,16 @@ class Runner:
                 self.ledger.event(
                     self.manifest.run_id, FailureType.upload_error.value, f"rc={res.returncode}"
                 )
+
+
+def write_forensic(run_dir: Path, res: Failure) -> None:
+    """Restricted sink for raw provider failure text (may contain inputs). One file per failure,
+    keyed by job and message hash; never printed, never put in the ledger. Shared by the
+    synchronous runner and the batch collector."""
+    if not res.detail:
+        return
+    d = run_dir / "forensic"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{res.job_id}.{res.type.value}.{res.message_sha256[:12]}.txt"
+    if not f.exists():
+        f.write_text(f"http_status={res.http_status}\n{res.detail}\n")
