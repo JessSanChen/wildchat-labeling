@@ -1,5 +1,26 @@
 {
   "$defs": {
+    "ChunkSpec": {
+      "description": "One fixed-size slice of a split's sample manifest. Membership is a pure function of\n(sample_version, locator_key, size), see sampling.plan.chunk_rows, so a chunk is reproducible\nfrom the manifest alone and every chunk is itself a uniform random subsample of the split.",
+      "properties": {
+        "index": {
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "size": {
+          "default": 5000,
+          "exclusiveMinimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "title": "ChunkSpec",
+      "type": "object"
+    },
     "RunCaps": {
       "properties": {
         "max_jobs": {
@@ -69,6 +90,17 @@
       },
       "title": "Backends",
       "type": "array"
+    },
+    "chunk": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChunkSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "approved_by": {
       "default": "",

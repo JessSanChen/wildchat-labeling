@@ -11,10 +11,16 @@ from typing import Any
 import pyarrow.parquet as pq
 
 
-def load_outputs(outputs_dir: Path) -> list[dict[str, Any]]:
+def load_outputs(outputs_dir: Path, columns: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+    """Every judgment row under a run's outputs/ dir. `columns` limits what is read (missing ones
+    are skipped), so counts-only callers never load the raw judge output."""
     rows: list[dict[str, Any]] = []
     for f in sorted(glob.glob(str(outputs_dir / "*.parquet"))):
-        rows.extend(pq.read_table(f).to_pylist())
+        cols = None
+        if columns is not None:
+            present = set(pq.read_schema(f).names)
+            cols = [c for c in columns if c in present]
+        rows.extend(pq.read_table(f, columns=cols).to_pylist())
     return rows
 
 

@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .models import BackendConfig, RunManifest, Split
-from .sampling.plan import LOCK_FILE, manifest_dir
+from .sampling.plan import (
+    LOCK_FILE,
+    MAX_UNCHUNKED_ROWS,
+    chunk_count,
+    manifest_dir,
+    manifest_row_count,
+)
 from .specs.loader import Spec
 from .storage.s3 import S3Sync
 
@@ -71,6 +77,38 @@ def run_preflight(
                 "split is not confirmation", False, "development commands cannot run confirmation"
             )
         )
+
+    # chunking: a large split must be run one chunk at a time, and a chunk run names its chunk
+    if manifest.split != Split.confirmation:
+        try:
+            n_rows = manifest_row_count(manifests_root, manifest.sample_version, manifest.split)
+        except OSError:  # no manifest yet; `run` reports that itself
+            n_rows = None
+        if manifest.chunk is None:
+            if n_rows is not None and n_rows > MAX_UNCHUNKED_ROWS:
+                checks.append(
+                    Check(
+                        "chunk named for large split",
+                        False,
+                        f"{n_rows} rows (over {MAX_UNCHUNKED_ROWS}); add chunk: {{index, size}}",
+                    )
+                )
+        else:
+            c = manifest.chunk
+            if n_rows is not None:
+                n_chunks = chunk_count(n_rows, c.size)
+                checks.append(
+                    Check(
+                        "chunk index in range",
+                        c.index < n_chunks,
+                        f"chunk {c.index} of {n_chunks} (size {c.size})",
+                    )
+                )
+            # One run per chunk: a reused run_id would mix two chunks in one ledger.
+            suffix = f"-c{c.index:04d}"
+            checks.append(
+                Check("run_id names its chunk", manifest.run_id.endswith(suffix), f"want {suffix}")
+            )
 
     # backends, specs, pins, credentials
     for b in manifest.backends:

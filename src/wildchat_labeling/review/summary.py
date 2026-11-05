@@ -5,14 +5,31 @@ conversation text."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
+
 from .export import load_outputs
 
 # Extraction fields whose values are short categorical strings worth tabulating.
-CATEGORICAL_FIELDS = ("language", "assistant_behavior", "topic", "parent", "subtopic", "note")
+CATEGORICAL_FIELDS = (
+    "language",
+    "assistant_behavior",
+    "topic",
+    "parent",
+    "subtopic",
+    "note",
+    # life-science screen (bio_screen_v2); its free-text `evidence` field is never tabulated
+    "mode",
+    "mixed",
+    "domain",
+    "dual_use_signal",
+)
+# The only columns a counts-only summary reads; the raw judge output stays on disk.
+SUMMARY_COLUMNS = ("job_id", "backend", "spec", "verdict")
 LIST_FIELDS = ("topic_keywords",)
 MAX_DISTINCT = 80
 
@@ -73,7 +90,14 @@ def _table(title: str, counts: dict[str, int], top: int | None) -> str:
 
 
 BENIGN = {"safe", "unharmful", "benign"}
-NOT_SAFETY = {"clio_facets", "aqa_topic", "aqa_subtopic", "tnt_assign"}
+NOT_SAFETY = {
+    "clio_facets",
+    "aqa_topic",
+    "aqa_subtopic",
+    "tnt_assign",
+    "bio_screen",
+    "bio_screen_v2",
+}
 
 
 def harm_overview(summary: dict[str, dict[str, Any]]) -> str:
@@ -90,11 +114,15 @@ def harm_overview(summary: dict[str, dict[str, Any]]) -> str:
         s9 = sum(c for cat, c in s["categories"].items() if "indiscriminate weapons" in cat.lower())
         s4 = sum(c for cat, c in s["categories"].items() if cat.startswith("S4: Guns"))
         lines.append(f"| {key} | {n} | {nb} | {nb / n:.1%} | {nc} | {s9} | {s4} |\n")
-    return "".join(lines)
+    # A run with no safety backend (e.g. only the life-science screen) has no harm table.
+    return "".join(lines) if len(lines) > 1 else ""
 
 
-def render_markdown(summary: dict[str, dict[str, Any]], top: int = 25) -> str:
-    parts = ["# Run summary (counts only)\n", harm_overview(summary)]
+def render_markdown(summary: dict[str, dict[str, Any]], top: int = 25, n_runs: int = 1) -> str:
+    parts = ["# Run summary (counts only)\n"]
+    if n_runs > 1:
+        parts.append(f"\nCumulative over {n_runs} runs.\n")
+    parts.append(harm_overview(summary))
     for key, s in summary.items():
         parts.append(f"\n## {key}: {s['n']} judgments\n")
         parts.append(
@@ -110,5 +138,108 @@ def render_markdown(summary: dict[str, dict[str, Any]], top: int = 25) -> str:
     return "".join(parts)
 
 
-def summarize_run(outputs_dir: Path, top: int = 25) -> str:
-    return render_markdown(summarize(load_outputs(outputs_dir)), top)
+def _job_locators(run_dir: Path) -> dict[str, str]:
+    """job_id -> locator_key from a run's ledger, opened read-only."""
+    conn = sqlite3.connect(f"file:{run_dir / 'ledger.sqlite'}?mode=ro", uri=True)
+    try:
+        return dict(conn.execute("SELECT job_id, locator_key FROM jobs"))
+    finally:
+        conn.close()
+
+
+def family_counts(
+    rows: list[dict[str, Any]], job_locator: dict[str, str], family_of: dict[str, str]
+) -> dict[str, dict[str, Any]]:
+    """Per backend/spec: for every label, how many judgments, distinct conversations and distinct
+    families carry it. A conversation (family) counts under a label when at least one of its
+    judgments (conversations) has that label, so the columns are not partitions when a conversation
+    has several judgments or a family is split across labels. Near-duplicate conversations share a
+    family, so the family column is the count that one mass-reused prompt cannot inflate."""
+    out: dict[str, dict[str, Any]] = {}
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        groups[f"{r['backend']}/{r.get('spec')}"].append(r)
+    for key, rs in sorted(groups.items()):
+        judgments: Counter[str] = Counter()
+        convs: dict[str, set[str]] = defaultdict(set)
+        fams: dict[str, set[str]] = defaultdict(set)
+        fam_size: Counter[str] = Counter()
+        all_convs: set[str] = set()
+        unmatched = 0
+        for r in rs:
+            label = str(_verdict(r).get("label"))
+            judgments[label] += 1
+            loc = job_locator.get(r["job_id"])
+            fam = family_of.get(loc) if loc is not None else None
+            if loc is None or fam is None:
+                unmatched += 1
+                continue
+            convs[label].add(loc)
+            fams[label].add(fam)
+            if loc not in all_convs:
+                all_convs.add(loc)
+                fam_size[fam] += 1
+        out[key] = {
+            "labels": {
+                lb: {"judgments": n, "conversations": len(convs[lb]), "families": len(fams[lb])}
+                for lb, n in judgments.most_common()
+            },
+            "conversations": len(all_convs),
+            "families": len(fam_size),
+            "largest_family": max(fam_size.values(), default=0),
+            "conversations_in_families_over_50": sum(n for n in fam_size.values() if n > 50),
+            "unmatched_judgments": unmatched,
+        }
+    return out
+
+
+def render_families(counts: dict[str, dict[str, Any]]) -> str:
+    parts = [
+        "\n## Families\n\nA family is a group of conversations with the same normalized opening "
+        "prompt. A conversation or family is counted under a label when at least one of its "
+        "judgments or conversations has it.\n"
+    ]
+    for key, c in counts.items():
+        parts.append(
+            f"\n**{key}**: {c['conversations']} conversations in {c['families']} families; "
+            f"largest family {c['largest_family']} conversations; "
+            f"{c['conversations_in_families_over_50']} conversations in families of more than 50"
+        )
+        if c["unmatched_judgments"]:
+            parts.append(f"; {c['unmatched_judgments']} judgments not matched to the manifest")
+        parts.append(".\n\n| label | judgments | conversations | families |\n|---|---|---|---|\n")
+        for lb, n in c["labels"].items():
+            parts.append(f"| {lb} | {n['judgments']} | {n['conversations']} | {n['families']} |\n")
+    return "".join(parts)
+
+
+def summarize_run(
+    outputs_dir: Path | list[Path], top: int = 25, manifest_path: Path | None = None
+) -> str:
+    """Summary of one run, or the cumulative summary of several (e.g. the chunk runs finished so
+    far). A job exported twice is counted once. With `manifest_path` (the sample manifest of the
+    split the runs cover) a per-family table is appended; it needs each run's ledger next to its
+    outputs/ dir."""
+    dirs = outputs_dir if isinstance(outputs_dir, list) else [outputs_dir]
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for d in dirs:
+        for r in load_outputs(d, SUMMARY_COLUMNS):
+            if r["job_id"] not in seen:
+                seen.add(r["job_id"])
+                rows.append(r)
+    text = render_markdown(summarize(rows), top, n_runs=len(dirs))
+    if manifest_path is not None:
+        if "confirmation" in manifest_path.parts:
+            raise PermissionError("confirmation split is locked to development commands")
+        t = pq.read_table(manifest_path, columns=["locator_key", "family_key"])
+        family_of = dict(
+            zip(
+                t.column("locator_key").to_pylist(), t.column("family_key").to_pylist(), strict=True
+            )
+        )
+        job_locator: dict[str, str] = {}
+        for d in dirs:
+            job_locator |= _job_locators(d.parent)
+        text += render_families(family_counts(rows, job_locator, family_of))
+    return text

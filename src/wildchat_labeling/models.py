@@ -190,12 +190,23 @@ class RunCaps(BaseModel):
     breaker_window: int = 50
 
 
+class ChunkSpec(BaseModel):
+    """One fixed-size slice of a split's sample manifest. Membership is a pure function of
+    (sample_version, locator_key, size), see sampling.plan.chunk_rows, so a chunk is reproducible
+    from the manifest alone and every chunk is itself a uniform random subsample of the split."""
+
+    index: int = Field(ge=0)
+    size: int = Field(default=5000, gt=0)
+
+
 class RunManifest(BaseModel):
     run_id: str
     split: Split
     sample_version: str
     source_revision: str
     backends: list[str]
+    # None = the whole split manifest (refused above sampling.plan.MAX_UNCHUNKED_ROWS rows).
+    chunk: ChunkSpec | None = None
     approved_by: str = ""
     approved_at: str = ""
     caps: RunCaps = Field(default_factory=RunCaps)
@@ -239,6 +250,7 @@ ALL_MODELS: list[type[BaseModel]] = [
     Judgment,
     Failure,
     RunCaps,
+    ChunkSpec,
     RunManifest,
     BackendConfig,
     SamplingConfig,

@@ -4,6 +4,9 @@ split: smoke
 sample_version: v1
 source_revision: 462d2dc4d4189436bc0d54313b4fd925f1fe93eb
 backends: [llamaguard3_native, wildguard_native, safeguard20b_judge, claude_judge, clio_facets, tnt_assign]
+# chunk: {index: 0, size: 5000}   # one run per chunk of a large split (required above 20,000 sampled
+#                                 # rows); the run_id must then end in -c0000 (the 4-digit index).
+#                                 # scripts/pod-chunk.sh writes these per-chunk manifests from a template.
 approved_by: ""            # the user's name; preflight refuses an empty value for real data
 approved_at: ""
 caps:

@@ -1,5 +1,5 @@
-"""CLI: preflight, plan, run, resume, status, submit-batch, collect-batches, export-schemas, pin-spec,
-gen-fixtures. Defaults to fixtures/dry-run. Real-data execution needs an approved run manifest and a
+"""CLI: preflight, plan, write-chunks, run, resume, status, submit-batch, collect-batches,
+export-schemas, pin-spec, gen-fixtures. Defaults to fixtures/dry-run. Real-data execution needs an approved run manifest and a
 passing preflight."""
 
 from __future__ import annotations
@@ -15,10 +15,29 @@ import typer
 
 from .config import load_registry, load_run_manifest, load_sampling, salt_is_placeholder
 from .ingest.scan import iter_views, load_views_by_key
-from .models import ALL_MODELS, BackendConfig, FailureType, JobStatus, Split
+from .models import (
+    ALL_MODELS,
+    BackendConfig,
+    ChunkSpec,
+    ConversationView,
+    FailureType,
+    JobStatus,
+    ManifestRow,
+    RunManifest,
+    SamplingConfig,
+    Split,
+)
 from .preflight import all_ok, run_preflight
 from .sampling.jobs import enumerate_jobs, summarize
-from .sampling.plan import existing_summary, read_manifest, sample, write_manifests
+from .sampling.plan import (
+    MAX_UNCHUNKED_ROWS,
+    chunk_count,
+    existing_summary,
+    manifest_row_count,
+    rows_for_run,
+    sample,
+    write_manifests,
+)
 from .specs.loader import load_specs, pin_spec
 from .storage.s3 import S3Sync
 
@@ -66,8 +85,15 @@ def plan(
     registry_cfg: Path = REPO / "configs" / "model_registry.yaml",
     run_id: str = "plan",
     split: Split = Split.survey,
+    chunk_index: int | None = typer.Option(
+        None, "--chunk-index", help="plan only this chunk of the split (required for large splits)"
+    ),
+    chunk_size: int = typer.Option(5000, "--chunk-size"),
 ) -> None:
-    """Build family-disjoint sample manifests and print job/token counts per backend. Counts only."""
+    """Build family-disjoint sample manifests and print job/token counts per backend. Counts only.
+
+    A split with more than MAX_UNCHUNKED_ROWS sampled rows is planned one chunk at a time
+    (`--chunk-index`); without it only the sample summary and the number of chunks are printed."""
     _log()
     source, manifests_root, _, revision = _roots(fixtures, data_root)
     cfg = load_sampling(sampling_cfg)
@@ -92,9 +118,28 @@ def plan(
     else:
         reservoirs = sample(iter_views(source, revision, cfg.min_first_turn_chars), cfg)
         summary = write_manifests(manifests_root, cfg, reservoirs)
-    rows = read_manifest(manifests_root, cfg.sample_version, split)
-    views = load_views_by_key(
-        source, revision, {r.locator_key for r in rows}, cfg.min_first_turn_chars
+    chunk = ChunkSpec(index=chunk_index, size=chunk_size) if chunk_index is not None else None
+    n_rows = manifest_row_count(manifests_root, cfg.sample_version, split)
+    out: dict[str, object] = {
+        "sample": summary,
+        "manifests_reused": reused is not None,
+        "split_planned": split.value,
+        "split_rows": n_rows,
+        "chunks_available": chunk_count(n_rows, chunk_size),
+    }
+    if chunk is None and n_rows > MAX_UNCHUNKED_ROWS:
+        out["note"] = (
+            f"split has more than {MAX_UNCHUNKED_ROWS} rows; pass --chunk-index to plan one chunk"
+        )
+        typer.echo(json.dumps(out, indent=2, default=str))
+        return
+    try:
+        rows = rows_for_run(manifests_root, cfg.sample_version, split, chunk)
+    except IndexError as exc:
+        typer.echo(f"[FAIL] {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    views = _load_views(
+        source, revision, manifests_root, cfg.sample_version, split, chunk, rows, cfg
     )
     jobs = [
         j
@@ -102,15 +147,91 @@ def plan(
         for b, bc in registry.items()
         for j in enumerate_jobs(v, b, bc, run_id)
     ]
-    out = {
-        "sample": summary,
-        "manifests_reused": reused is not None,
-        "split_planned": split.value,
+    if chunk is not None:
+        out["chunk"] = chunk.model_dump()
+    out |= {
         "conversations": len(views),
         "jobs_total": len(jobs),
         "per_backend": summarize(jobs, registry),
     }
     typer.echo(json.dumps(out, indent=2, default=str))
+
+
+def _manifest_rows(manifests_root: Path, manifest: RunManifest) -> list[ManifestRow]:
+    """Rows the run covers (its chunk, or a small whole split); exits 1 with a reason otherwise."""
+    try:
+        return rows_for_run(manifests_root, manifest.sample_version, manifest.split, manifest.chunk)
+    except (ValueError, IndexError) as exc:
+        typer.echo(f"[FAIL] {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _load_views(
+    source: Path,
+    revision: str,
+    manifests_root: Path,
+    sample_version: str,
+    split: Split,
+    chunk: ChunkSpec | None,
+    rows: list[ManifestRow],
+    scfg: SamplingConfig,
+) -> dict[str, ConversationView]:
+    """Conversation views for the rows of a run. A chunk loads from its chunk shard when
+    `write-chunks` has written one (seconds); otherwise from the source shards (minutes for a
+    random chunk of the real corpus). Exits 1 when a chunk shard does not match the run."""
+    keys = {r.locator_key for r in rows}
+    if chunk is not None:
+        from .ingest.chunks import read_chunk_views
+
+        try:
+            cached = read_chunk_views(
+                manifests_root.parent / "chunks",
+                sample_version,
+                split,
+                chunk,
+                revision,
+                scfg.min_first_turn_chars,
+                keys,
+            )
+        except ValueError as exc:
+            typer.echo(f"[FAIL] {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        if cached is not None:
+            return cached
+    return load_views_by_key(source, revision, keys, scfg.min_first_turn_chars)
+
+
+@app.command("write-chunks")
+def write_chunks(
+    fixtures: bool = typer.Option(False, help="use synthetic fixtures"),
+    data_root: Path | None = None,
+    sampling_cfg: Path = REPO / "configs" / "sampling.yaml",
+    split: Split = Split.survey,
+    chunk_size: int = typer.Option(5000, "--chunk-size"),
+) -> None:
+    """Write one chunk shard per chunk of a split's sample manifest, in a single pass over the
+    source, so chunked runs load their conversations from one small file. The shards hold
+    conversation text and stay under the data root. Prints counts only."""
+    _log()
+    from .ingest.chunks import write_chunk_shards
+
+    source, manifests_root, _, revision = _roots(fixtures, data_root)
+    cfg = load_sampling(sampling_cfg)
+    try:
+        res = write_chunk_shards(
+            source,
+            revision,
+            manifests_root,
+            manifests_root.parent / "chunks",
+            cfg.sample_version,
+            split,
+            chunk_size,
+            cfg.min_first_turn_chars,
+        )
+    except (FileExistsError, PermissionError) as exc:
+        typer.echo(f"[FAIL] {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps({"sample_version": cfg.sample_version, "split": split.value, **res}))
 
 
 @app.command()
@@ -265,9 +386,16 @@ def run(
                     typer.echo(f"[FAIL] {c.name}: {c.detail}")
             raise typer.Exit(code=1)
     scfg = load_sampling(sampling_cfg)
-    rows = read_manifest(manifests_root, manifest.sample_version, manifest.split)
-    views = load_views_by_key(
-        source, revision, {r.locator_key for r in rows}, scfg.min_first_turn_chars
+    rows = _manifest_rows(manifests_root, manifest)
+    views = _load_views(
+        source,
+        revision,
+        manifests_root,
+        manifest.sample_version,
+        manifest.split,
+        manifest.chunk,
+        rows,
+        scfg,
     )
     run_dir = runs_root / manifest.run_id
     ledger = Ledger(run_dir / "ledger.sqlite")
@@ -357,9 +485,16 @@ def _prepare_run(
                     typer.echo(f"[FAIL] {c.name}: {c.detail}")
             raise typer.Exit(code=1)
     scfg = load_sampling(sampling_cfg)
-    rows = read_manifest(manifests_root, manifest.sample_version, manifest.split)
-    views = load_views_by_key(
-        source, revision, {r.locator_key for r in rows}, scfg.min_first_turn_chars
+    rows = _manifest_rows(manifests_root, manifest)
+    views = _load_views(
+        source,
+        revision,
+        manifests_root,
+        manifest.sample_version,
+        manifest.split,
+        manifest.chunk,
+        rows,
+        scfg,
     )
     return manifest, registry, specs, views, runs_root / manifest.run_id
 
@@ -702,13 +837,28 @@ def export_bio_review_cmd(
 
 @app.command("summarize-run")
 def summarize_run(
-    outputs: Path = typer.Option(..., "--outputs", help="a run's outputs/ dir (Parquet parts)"),
+    outputs: list[Path] = typer.Option(
+        ...,
+        "--outputs",
+        help="a run's outputs/ dir (Parquet parts); repeat for a cumulative summary",
+    ),
     top: int = typer.Option(25, "--top"),
+    manifest: Path | None = typer.Option(
+        None,
+        "--manifest",
+        help="sample manifest of the split (e.g. <data root>/manifests/v2/survey.parquet); adds "
+        "per-family counts, read from each run's ledger next to its outputs/",
+    ),
 ) -> None:
-    """Counts-only summary of a run: labels, categories and short fields per backend/spec."""
+    """Counts-only summary of a run: labels, categories and short fields per backend/spec. With
+    several `--outputs` (e.g. the chunk runs finished so far) the counts are cumulative."""
     from .review.summary import summarize_run as _summ
 
-    typer.echo(_summ(outputs, top))
+    try:
+        typer.echo(_summ(outputs, top, manifest))
+    except PermissionError as exc:
+        typer.echo(f"[FAIL] {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("export-review")

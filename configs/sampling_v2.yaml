@@ -1,0 +1,19 @@
+# Sampling design v2: the 1M-conversation survey draw. Same seed, family salt, split proportions and
+# family rule as v1 (configs/sampling.yaml), so every family is in the same split as in v1 and the
+# smoke and confirmation draws are identical to v1's (each split has its own seeded reservoir; see
+# tests/test_chunks.py::test_survey_count_does_not_change_other_splits). Only the survey count
+# changes. The v2 survey draw is a new uniform sample of the survey split, not a superset of v1's
+# 5,000. Runs over it are chunked (run manifest `chunk:`), 5,000 conversations per run.
+# Use: wildchat-labeling plan --sampling-cfg configs/sampling_v2.yaml
+sample_version: v2
+seed: 20261028
+family_salt: "REPLACE-BEFORE-REAL-RUN"   # overridden by $WC_FAMILY_SALT on the Pod
+min_first_turn_chars: 32
+split_proportions:
+  smoke: 0.02
+  survey: 0.49
+  confirmation: 0.49
+counts:
+  smoke: 100
+  survey: 1000000
+  confirmation: 2000
