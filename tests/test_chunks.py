@@ -400,8 +400,23 @@ def test_label_index_and_review_fetch_without_a_pod(tmp_path, monkeypatch, capsy
         )
         assert res.exit_code == 0, res.output
     man = fx / "manifests" / "v1" / "survey.parquet"
+    # the mock judge writes no evidence; give two succeeded jobs of chunk 0 a synthetic sentence
+    conn = sqlite3.connect(fx / "runs" / "ix-c0000" / "ledger.sqlite")
+    with_ev = []
+    for job_id, jj in conn.execute("SELECT job_id, judgment_json FROM outputs").fetchall():
+        j = json.loads(jj)
+        if j["verdict"]["label"] == "none" or len(with_ev) == 2:
+            continue
+        j["verdict"]["fields"]["evidence"] = f"SYNTHETIC-EVIDENCE for {job_id[:6]}"
+        conn.execute("UPDATE outputs SET judgment_json=? WHERE job_id=?", (json.dumps(j), job_id))
+        with_ev.append(job_id)
+    conn.commit()
+    conn.close()
     bli = _script("build_label_index")
-    table = bli.build_index(fx / "runs", "ix", man)
+    table, ev = bli.build(fx / "runs", "ix", man)
+    assert sorted(ev.column("job_id").to_pylist()) == sorted(with_ev)
+    assert all(e.startswith("SYNTHETIC-EVIDENCE") for e in ev.column("evidence").to_pylist())
+    assert "SYNTHETIC-EVIDENCE" not in str(table.to_pylist())  # the index itself stays text-free
     rows = table.to_pylist()
     assert len(rows) == 40 and {r["chunk"] for r in rows} == {0, 1}
     assert not {"evidence", "raw_output", "content"} & set(table.column_names)
@@ -417,7 +432,8 @@ def test_label_index_and_review_fetch_without_a_pod(tmp_path, monkeypatch, capsy
     monkeypatch.setattr("sys.argv", ["build_label_index.py", str(fx / "runs"), "ix", str(man)])
     assert bli.main() == 0
     assert (fx / "runs" / "ix.labels.parquet").exists()
-    capsys.readouterr()
+    assert (fx / "runs" / "ix.evidence.parquet").exists()
+    assert "SYNTHETIC-EVIDENCE" not in capsys.readouterr().out
 
     rf = _script("review_fetch")
     common = ["--store", "local", "--root", str(fx), "--base", "ix"]
@@ -431,6 +447,18 @@ def test_label_index_and_review_fetch_without_a_pod(tmp_path, monkeypatch, capsy
     assert text.startswith("# Review: ix") and "RESTRICTED" in text
     assert text.count("\n## ") == len(want) and "**USER**" in text
     assert "USER" not in printed and "lorem" not in printed.lower()
+    # the judge's evidence is in the restricted file for the jobs that have one, never on stdout
+    n_ev = sum(1 for r in want if r["job_id"] in with_ev)
+    assert (
+        info["with_evidence"] == n_ev == text.count("- judge's evidence: SYNTHETIC-EVIDENCE") == 2
+    )
+    assert "SYNTHETIC-EVIDENCE" not in printed
+    # without an evidence file the review is still written
+    (fx / "runs" / "ix.evidence.parquet").rename(fx / "runs" / "ix.evidence.parquet.away")
+    out0 = tmp_path / "notes" / "no-evidence.md"
+    assert rf.main([*common, "--label", "substantive,incidental", "--out", str(out0)]) == 0
+    assert json.loads(capsys.readouterr().out)["with_evidence"] == 0
+    assert "judge's evidence" not in out0.read_text()
     # unlabeled conversations, a seeded sample, and the guard against writing into a repository
     out2 = tmp_path / "notes" / "unlabeled.md"
     assert rf.main([*common, "--unlabeled", "--limit", "3", "--out", str(out2)]) == 0

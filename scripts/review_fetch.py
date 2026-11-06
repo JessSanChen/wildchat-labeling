@@ -7,7 +7,8 @@
 It reads the run's label index (`runs/<base>.labels.parquet`, built by scripts/build_label_index.py),
 selects conversations by label, dual-use signal, status, mode or domain, downloads only the chunk
 shards that hold them (about 14 MB each, deleted again afterwards) and writes the conversations with
-their labels to a markdown file. The file holds real conversation text: it must live outside any git
+their labels and the judge's one-sentence evidence (from `runs/<base>.evidence.parquet`, when that
+file exists) to a markdown file. The file holds real conversation text: it must live outside any git
 repository (the script refuses otherwise) and is never printed. Prints counts only.
 
 Where the data is read from (`--store`):
@@ -103,7 +104,14 @@ def select(rows: list[dict], a: argparse.Namespace) -> list[dict]:
     return chosen
 
 
-def render(rows: list[dict], views: dict[str, dict], title: str, max_chars: int) -> str:
+def render(
+    rows: list[dict],
+    views: dict[str, dict],
+    title: str,
+    max_chars: int,
+    evidence: dict[str, str] | None = None,
+) -> str:
+    evidence = evidence or {}
     out = [
         f"# {title}\n\n",
         "RESTRICTED: real conversations. Keep out of git and chat.\n\n",
@@ -121,6 +129,8 @@ def render(rows: list[dict], views: dict[str, dict], title: str, max_chars: int)
                 f"- label **{r['label']}**, mode `{r['mode']}`, domain `{r['domain']}`, "
                 f"mixed `{r['mixed']}`, dual-use `{r['dual_use_signal']}`\n"
             )
+        if r["job_id"] in evidence:
+            out.append(f"- judge's evidence: {evidence[r['job_id']]}\n")
         out.append(f"- {r['n_turns']} turns, about {r['total_tokens']} tokens\n")
         view = views.get(r["locator_key"])
         if view is None:
@@ -167,6 +177,18 @@ def main(argv: list[str] | None = None) -> int:
         index = pq.read_table(tmp / "labels.parquet")
         meta = {k.decode(): v.decode() for k, v in (index.schema.metadata or {}).items()}
         chosen = select(index.to_pylist(), a)
+        evidence: dict[str, str] = {}
+        try:
+            store.fetch(f"runs/{a.base}.evidence.parquet", tmp / "evidence.parquet")
+        except Exception:  # noqa: BLE001  (no evidence file yet: the review file is written without it)
+            pass
+        else:
+            ids = [r["job_id"] for r in chosen]
+            ev = pq.read_table(tmp / "evidence.parquet", filters=[("job_id", "in", ids)])
+            evidence = dict(
+                zip(ev.column("job_id").to_pylist(), ev.column("evidence").to_pylist(), strict=True)
+            )
+            (tmp / "evidence.parquet").unlink()
         shard_dir = f"chunks/{meta['sample_version']}/{meta['split']}-size{meta['chunk_size']}"
         views: dict[str, dict] = {}
         chunks = sorted({r["chunk"] for r in chosen})
@@ -182,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                     views[k] = json.loads(j)
             f.unlink()
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render(chosen, views, f"Review: {a.base}", a.max_chars_per_turn))
+        out.write_text(render(chosen, views, f"Review: {a.base}", a.max_chars_per_turn, evidence))
     print(
         json.dumps(
             {
@@ -190,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                 "selected": len(chosen),
                 "chunks_read": len(chunks),
                 "conversations_written": sum(1 for r in chosen if r["locator_key"] in views),
+                "with_evidence": sum(1 for r in chosen if r["job_id"] in evidence),
                 "labels": dict(Counter(str(r["label"]) for r in chosen)),
                 "out": str(out),
             }

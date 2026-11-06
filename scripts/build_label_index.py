@@ -3,9 +3,13 @@
 Reads every chunk run's ledger (`<runs>/<base>-cNNNN/ledger.sqlite`) and the split's sample manifest
 and writes `<runs>/<base>.labels.parquet` with, per conversation: chunk, locator, job status, failure
 type, the judge's label and its enumerated fields, family key and size counts from the manifest.
-Free-text judge fields (evidence, raw output) are never copied; an enumerated field holding prose is
-replaced by "(free text, not shown)". The index is what scripts/review_fetch.py uses to find a
-conversation's chunk shard without a Pod.
+The index holds no free text: an enumerated field holding prose is replaced by "(free text, not
+shown)". The index is what scripts/review_fetch.py uses to find a conversation's chunk shard without
+a Pod.
+
+The judge's one-sentence `evidence` goes to a separate RESTRICTED file, `<runs>/<base>.evidence.parquet`
+(job_id, locator_key, evidence). It is prose about a real conversation: it stays under the data root
+and in S3, and review_fetch.py copies it only into the restricted review file.
 
 Usage (on the Pod):  uv run python scripts/build_label_index.py <runs-root> <base-run-id> <manifest.parquet>
 Prints counts only.
@@ -32,6 +36,11 @@ FIELDS = ("mode", "mixed", "domain", "dual_use_signal")
 
 
 def build_index(runs_root: Path, base: str, manifest_path: Path) -> pa.Table:
+    return build(runs_root, base, manifest_path)[0]
+
+
+def build(runs_root: Path, base: str, manifest_path: Path) -> tuple[pa.Table, pa.Table]:
+    """(label index, evidence table). Only the first is free of text."""
     if "confirmation" in manifest_path.parts:
         raise PermissionError("confirmation split is locked to development commands")
     man = pq.read_table(
@@ -39,6 +48,7 @@ def build_index(runs_root: Path, base: str, manifest_path: Path) -> pa.Table:
     ).to_pylist()
     by_loc = {r["locator_key"]: r for r in man}
     rows: list[dict] = []
+    evidence: list[dict] = []
     chunk_size = sample_version = split = None
     for run_dir in sorted(runs_root.glob(f"{base}-c[0-9][0-9][0-9][0-9]")):
         ledger = run_dir / "ledger.sqlite"
@@ -79,6 +89,10 @@ def build_index(runs_root: Path, base: str, manifest_path: Path) -> pa.Table:
                     for name in FIELDS:
                         if f.get(name) not in (None, ""):
                             row[name] = _category(name, str(f[name]).strip().lower())
+                    if f.get("evidence") not in (None, ""):
+                        evidence.append(
+                            {"job_id": job_id, "locator_key": loc, "evidence": str(f["evidence"])}
+                        )
                 rows.append(row)
         finally:
             conn.close()
@@ -107,21 +121,29 @@ def build_index(runs_root: Path, base: str, manifest_path: Path) -> pa.Table:
         "split": str(split),
         "chunk_size": str(chunk_size),
     }
-    return pa.Table.from_pylist(rows, schema=schema).replace_schema_metadata(meta)
+    ev_schema = pa.schema(
+        [("job_id", pa.string()), ("locator_key", pa.string()), ("evidence", pa.string())]
+    )
+    return (
+        pa.Table.from_pylist(rows, schema=schema).replace_schema_metadata(meta),
+        pa.Table.from_pylist(evidence, schema=ev_schema),
+    )
 
 
 def main() -> int:
     runs_root, base, manifest = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-    table = build_index(runs_root, base, manifest)
+    table, ev = build(runs_root, base, manifest)
     out = runs_root / f"{base}.labels.parquet"
-    tmp = out.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp, compression="zstd")
-    tmp.rename(out)
+    for t, dest in ((table, out), (ev, runs_root / f"{base}.evidence.parquet")):
+        tmp = dest.with_suffix(".parquet.tmp")
+        pq.write_table(t, tmp, compression="zstd")
+        tmp.rename(dest)
     print(
         json.dumps(
             {
                 "out": out.name,
                 "rows": table.num_rows,
+                "evidence_rows": ev.num_rows,
                 "chunks": len(set(table.column("chunk").to_pylist())),
                 "status": dict(Counter(table.column("status").to_pylist())),
                 "label": dict(Counter(str(x) for x in table.column("label").to_pylist())),
