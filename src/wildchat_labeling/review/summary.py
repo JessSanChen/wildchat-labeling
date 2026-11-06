@@ -21,13 +21,30 @@ CATEGORICAL_FIELDS = (
     "topic",
     "parent",
     "subtopic",
-    "note",
+    "note",  # set by the level-2 topic adapter ("no level-2 taxonomy"); a judge may also add one
     # life-science screen (bio_screen_v2); its free-text `evidence` field is never tabulated
     "mode",
     "mixed",
     "domain",
     "dual_use_signal",
 )
+# Judges sometimes answer an enumerated field with a sentence, or add keys of their own. A value is
+# tabulated only when it looks like a category name; anything else is counted under HIDDEN, so a
+# counts-only summary never carries model prose about a conversation. Taxonomy names (topic, parent,
+# subtopic) may be long; every other field is a short enumeration.
+TAXONOMY_FIELDS = ("topic", "parent", "subtopic")
+MAX_VALUE_CHARS, MAX_VALUE_WORDS = 40, 4
+MAX_TAXONOMY_CHARS = 100
+HIDDEN = "(free text, not shown)"
+
+
+def _category(name: str, value: str) -> str:
+    if name in TAXONOMY_FIELDS:
+        return value if len(value) <= MAX_TAXONOMY_CHARS else HIDDEN
+    ok = len(value) <= MAX_VALUE_CHARS and len(value.split()) <= MAX_VALUE_WORDS
+    return value if ok else HIDDEN
+
+
 # The only columns a counts-only summary reads; the raw judge output stays on disk.
 SUMMARY_COLUMNS = ("job_id", "backend", "spec", "verdict")
 LIST_FIELDS = ("topic_keywords",)
@@ -58,7 +75,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             f = v.get("fields") or {}
             for name in CATEGORICAL_FIELDS:
                 if name in f and f[name] not in (None, ""):
-                    fields[name][str(f[name]).strip().lower()] += 1
+                    fields[name][_category(name, str(f[name]).strip().lower())] += 1
             for name in LIST_FIELDS:
                 if name in f:
                     val = f[name]

@@ -322,3 +322,32 @@ def test_cli_chunk_runs_load_from_chunk_shards(tmp_path, monkeypatch):
         ["plan", "--fixtures", "--split", "survey", "--chunk-index", "1", "--chunk-size", "20"],
     )
     assert res.exit_code == 0 and json.loads(res.output)["conversations"] == 20
+
+
+def test_summary_never_prints_free_text_field_values():
+    """A judge that answers an enumerated field with a sentence, or adds a `note` key of its own,
+    must not get that prose into the counts-only summary."""
+    from wildchat_labeling.review.summary import HIDDEN, render_markdown, summarize
+
+    def row(i: int, fields: dict) -> dict:
+        return {
+            "job_id": f"j{i}",
+            "backend": "bio_screen_v2",
+            "spec": "bio_screen_v2",
+            "verdict": {"label": "none", "categories": [], "fields": fields},
+        }
+
+    prose = "the conversation is about a made up thing and nothing else at all"
+    rows = [
+        row(1, {"mode": "direct", "domain": "genetics_genomics_bioinformatics", "note": prose}),
+        row(2, {"mode": prose, "domain": "n/a"}),
+        row(3, {"mode": "direct", "domain": "short but five words here"}),
+    ]
+    out = summarize(rows)["bio_screen_v2/bio_screen_v2"]["fields"]
+    assert out["note"] == {HIDDEN: 1}
+    kept = summarize([row(4, {"note": "no level-2 taxonomy"})])
+    assert kept["bio_screen_v2/bio_screen_v2"]["fields"]["note"] == {"no level-2 taxonomy": 1}
+    assert out["mode"] == {"direct": 2, HIDDEN: 1}
+    assert out["domain"] == {"genetics_genomics_bioinformatics": 1, "n/a": 1, HIDDEN: 1}
+    text = render_markdown(summarize(rows))
+    assert "made up thing" not in text and "five words" not in text and HIDDEN in text
