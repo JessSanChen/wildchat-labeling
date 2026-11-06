@@ -70,15 +70,21 @@ done
 mkdir -p "$R/$RUN_ID/review"
 uv run wildchat-labeling summarize-run --outputs "$R/$RUN_ID/outputs" --manifest "$SM" > "$R/$RUN_ID/review/summary.md"
 uv run wildchat-labeling status --run-manifest "$M" > "$R/$RUN_ID/review/status.json"
-ARGS=()
-for d in "$R/$BASE"-c[0-9][0-9][0-9][0-9]/outputs; do ARGS+=(--outputs "$d"); done
-uv run wildchat-labeling summarize-run "${ARGS[@]}" --manifest "$SM" > "$R/$BASE.cumulative-summary.md"
+# The cumulative summary reads every collected chunk. scripts/pod-waves.sh runs chunks in parallel
+# and sets SKIP_CUMULATIVE=1 so that it is written once per wave instead of once per chunk.
+if [ -z "${SKIP_CUMULATIVE:-}" ]; then
+  ARGS=()
+  for d in "$R/$BASE"-c[0-9][0-9][0-9][0-9]/outputs; do ARGS+=(--outputs "$d"); done
+  uv run wildchat-labeling summarize-run "${ARGS[@]}" --manifest "$SM" > "$R/$BASE.cumulative-summary.md"
+fi
 # The run directory is synced at every checkpoint; the files written after the last checkpoint and
 # next to the run directory (summaries, manifest, logs) are copied here so S3 holds them too.
 if [ -n "${WC_S3_BUCKET:-}" ]; then
   S3=s3://$WC_S3_BUCKET/${WC_S3_PREFIX:-wildchat}/runs
   aws s3 sync "$R/$RUN_ID/review" "$S3/$RUN_ID/review/" --only-show-errors || log "chunk $INDEX: S3 copy of review/ failed"
-  for f in "$M" "$L" "$R/$BASE.cumulative-summary.md"; do
+  FILES=("$M" "$L")
+  [ -z "${SKIP_CUMULATIVE:-}" ] && FILES+=("$R/$BASE.cumulative-summary.md")
+  for f in "${FILES[@]}"; do
     aws s3 cp "$f" "$S3/" --only-show-errors || log "chunk $INDEX: S3 copy of $(basename "$f") failed"
   done
 fi
