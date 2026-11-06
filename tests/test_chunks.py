@@ -4,6 +4,7 @@ do not depend on row order, and each chunk is its own run (own run_id, ledger an
 import json
 import random
 import sqlite3
+from pathlib import Path
 
 import pytest
 import yaml
@@ -351,3 +352,89 @@ def test_summary_never_prints_free_text_field_values():
     assert out["domain"] == {"genetics_genomics_bioinformatics": 1, "n/a": 1, HIDDEN: 1}
     text = render_markdown(summarize(rows))
     assert "made up thing" not in text and "five words" not in text and HIDDEN in text
+
+
+def _script(name: str):  # noqa: ANN202
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_label_index_and_review_fetch_without_a_pod(tmp_path, monkeypatch, capsys):
+    """The label index has one text-free row per conversation, and review_fetch turns a selection of
+    it into a restricted markdown file by reading only the chunk shards it needs."""
+    fx = tmp_path / "fx"
+    monkeypatch.setattr(cli, "FIXTURE_DATA", fx)
+    assert runner.invoke(cli.app, ["gen-fixtures", "--out", str(fx), "--n", "160"]).exit_code == 0
+    assert runner.invoke(cli.app, ["plan", "--fixtures", "--split", "survey"]).exit_code == 0
+    assert (
+        runner.invoke(
+            cli.app, ["write-chunks", "--fixtures", "--split", "survey", "--chunk-size", "20"]
+        ).exit_code
+        == 0
+    )
+    (fx / "runs").mkdir(exist_ok=True)
+    for i in (0, 1):
+        m = fx / "runs" / f"ix-c{i:04d}.manifest.yaml"
+        m.write_text(
+            yaml.safe_dump(
+                {
+                    "run_id": f"ix-c{i:04d}",
+                    "split": "survey",
+                    "sample_version": "v1",
+                    "source_revision": cli.FIXTURE_REVISION,
+                    "backends": ["bio_screen_v2"],
+                    "approved_by": "test",
+                    "chunk": {"index": i, "size": 20},
+                }
+            )
+        )
+        res = runner.invoke(
+            cli.app, ["run", "--run-manifest", str(m), "--fixtures", "--mock-backends"]
+        )
+        assert res.exit_code == 0, res.output
+    man = fx / "manifests" / "v1" / "survey.parquet"
+    bli = _script("build_label_index")
+    table = bli.build_index(fx / "runs", "ix", man)
+    rows = table.to_pylist()
+    assert len(rows) == 40 and {r["chunk"] for r in rows} == {0, 1}
+    assert not {"evidence", "raw_output", "content"} & set(table.column_names)
+    ok = [r for r in rows if r["status"] == "succeeded"]
+    assert 0 < len(ok) < 40  # the mock injects failures
+    assert all(r["label"] in {"none", "incidental", "substantive"} for r in ok)
+    assert all(r["label"] is None and r["last_failure"] for r in rows if r["status"] != "succeeded")
+    assert all(r["family_key"] and r["total_tokens"] is not None for r in rows)
+    meta = {k.decode(): v.decode() for k, v in table.schema.metadata.items()}
+    assert meta == {"base": "ix", "sample_version": "v1", "split": "survey", "chunk_size": "20"}
+    with pytest.raises(PermissionError):
+        bli.build_index(fx / "runs", "ix", fx / "manifests" / "v1" / "confirmation" / "c.parquet")
+    monkeypatch.setattr("sys.argv", ["build_label_index.py", str(fx / "runs"), "ix", str(man)])
+    assert bli.main() == 0
+    assert (fx / "runs" / "ix.labels.parquet").exists()
+    capsys.readouterr()
+
+    rf = _script("review_fetch")
+    common = ["--store", "local", "--root", str(fx), "--base", "ix"]
+    out = tmp_path / "notes" / "review.md"
+    assert rf.main([*common, "--label", "substantive,incidental", "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    info = json.loads(printed)
+    want = [r for r in ok if r["label"] in {"substantive", "incidental"}]
+    assert info["selected"] == info["conversations_written"] == len(want) > 0
+    text = out.read_text()
+    assert text.startswith("# Review: ix") and "RESTRICTED" in text
+    assert text.count("\n## ") == len(want) and "**USER**" in text
+    assert "USER" not in printed and "lorem" not in printed.lower()
+    # unlabeled conversations, a seeded sample, and the guard against writing into a repository
+    out2 = tmp_path / "notes" / "unlabeled.md"
+    assert rf.main([*common, "--unlabeled", "--limit", "3", "--out", str(out2)]) == 0
+    assert json.loads(capsys.readouterr().out)["selected"] == min(3, 40 - len(ok))
+    repo_file = Path(__file__).resolve().parents[1] / "reports" / "should-not-exist.md"
+    assert rf.main([*common, "--unlabeled", "--out", str(repo_file)]) == 2
+    assert not repo_file.exists()
